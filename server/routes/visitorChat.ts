@@ -15,7 +15,7 @@ import {
   setAuthCookie,
 } from '../security.js';
 import { EmailTemplates, sendResendEmail, sendVisitorOtpEmail } from '../email.js';
-import { generateGroundedResponse } from '../ai.js';
+import { AiServiceError, generateGroundedResponse, parseGeminiError } from '../ai.js';
 import { processDueEscalations, triggerOutOfKbEscalation } from '../escalation.js';
 import { broadcastToAdmins, broadcastToVisitorSession } from '../realtime.js';
 
@@ -480,8 +480,15 @@ visitorChatRouter.post('/chat/message', requireVisitorAuth, async (req, res) => 
     });
   } catch (err) {
     console.error('AI processing error:', err);
-    return res.status(503).json({
-      error: err instanceof Error ? err.message : 'AI service is currently unavailable.',
+    if (err instanceof AiServiceError) {
+      return res.status(err.statusCode).json({
+        error: err.message,
+        visitorMessage: visitorMsg,
+      });
+    }
+    const parsedErr = parseGeminiError(err);
+    return res.status(parsedErr.httpStatus).json({
+      error: parsedErr.userMessage,
       visitorMessage: visitorMsg,
     });
   }

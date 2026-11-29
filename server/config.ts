@@ -44,6 +44,7 @@ export const config = {
   defaultSiteName: 'Portfolio',
   storageBucket: 'portfolio-assets',
   llmModel: 'gemini-4-hydrogen',
+  llmFallbackModel: 'gemini-3.1-flash-lite',
   otpExpirySeconds: 300,
   otpResendCooldownSeconds: 60,
   otpMaxAttempts: 5,

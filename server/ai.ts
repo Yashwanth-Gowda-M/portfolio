@@ -28,6 +28,171 @@ function getAiClient(): GoogleGenAI {
   return aiClient;
 }
 
+export class AiServiceError extends Error {
+  statusCode: number;
+  constructor(message: string, statusCode = 503) {
+    super(message);
+    this.name = 'AiServiceError';
+    this.statusCode = statusCode;
+  }
+}
+
+export interface ParsedGeminiError {
+  httpStatus: number;
+  apiStatus?: string;
+  retryable: boolean;
+  userMessage: string;
+}
+
+export function parseGeminiError(err: unknown): ParsedGeminiError {
+  const raw = err instanceof Error ? err.message : String(err || 'Unknown AI error');
+  let code =
+    typeof (err as { status?: unknown })?.status === 'number'
+      ? Number((err as { status: number }).status)
+      : 503;
+  let apiStatus: string | undefined;
+  let innerMessage = raw;
+
+  // @google/genai often passes raw JSON in Error.message
+  const jsonStart = raw.indexOf('{');
+  if (jsonStart !== -1) {
+    try {
+      const parsed = JSON.parse(raw.slice(jsonStart)) as {
+        error?: { code?: number; message?: string; status?: string };
+      };
+      if (parsed?.error) {
+        if (typeof parsed.error.code === 'number') code = parsed.error.code;
+        if (typeof parsed.error.status === 'string') apiStatus = parsed.error.status;
+        if (typeof parsed.error.message === 'string') innerMessage = parsed.error.message;
+      }
+    } catch {
+      // keep raw text fallback
+    }
+  }
+
+  const lower = `${innerMessage} ${apiStatus || ''}`.toLowerCase();
+  const isOverloaded =
+    code === 503 ||
+    apiStatus === 'UNAVAILABLE' ||
+    lower.includes('high demand') ||
+    lower.includes('overloaded') ||
+    lower.includes('unavailable');
+  const isRateLimited = code === 429 || apiStatus === 'RESOURCE_EXHAUSTED' || lower.includes('quota');
+  const isAuthError =
+    code === 400 ||
+    code === 401 ||
+    code === 403 ||
+    apiStatus === 'PERMISSION_DENIED' ||
+    lower.includes('api key') ||
+    lower.includes('api_key_invalid');
+  const isNetwork =
+    lower.includes('econnreset') ||
+    lower.includes('etimedout') ||
+    lower.includes('fetch failed') ||
+    lower.includes('network');
+
+  if (isAuthError && !lower.includes('model')) {
+    return {
+      httpStatus: code === 403 ? 403 : 500,
+      apiStatus,
+      retryable: false,
+      userMessage: 'AI assistant configuration needs attention. Please try again later.',
+    };
+  }
+
+  if (isRateLimited) {
+    return {
+      httpStatus: 429,
+      apiStatus,
+      retryable: true,
+      userMessage: 'The AI assistant is handling too many requests right now. Please try again in a moment.',
+    };
+  }
+
+  if (isOverloaded || isNetwork || code >= 500) {
+    return {
+      httpStatus: 503,
+      apiStatus,
+      retryable: true,
+      userMessage: 'The AI assistant is experiencing temporary high demand. Please try sending your message again in a few seconds.',
+    };
+  }
+
+  return {
+    httpStatus: code >= 400 && code < 600 ? code : 503,
+    apiStatus,
+    retryable: false,
+    userMessage: innerMessage && !innerMessage.trim().startsWith('{')
+      ? innerMessage
+      : 'AI service is temporarily unavailable. Please try again shortly.',
+  };
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+export interface GenerateModelInvoker {
+  (args: {
+    model: string;
+    contents: string;
+    config: {
+      systemInstruction: string;
+      responseMimeType: string;
+      responseSchema: unknown;
+    };
+  }): Promise<{ text?: string }>;
+}
+
+export async function generateGroundedContentWithFallback(params: {
+  invokeModel: GenerateModelInvoker;
+  models: string[];
+  contents: string;
+  systemInstruction: string;
+  responseSchema: unknown;
+  baseDelayMs?: number;
+}): Promise<string> {
+  const baseDelayMs = params.baseDelayMs ?? 600;
+  let lastParsed: ParsedGeminiError | null = null;
+
+  for (let mIdx = 0; mIdx < params.models.length; mIdx++) {
+    const model = params.models[mIdx];
+    const maxAttempts = 2;
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        const response = await params.invokeModel({
+          model,
+          contents: params.contents,
+          config: {
+            systemInstruction: params.systemInstruction,
+            responseMimeType: 'application/json',
+            responseSchema: params.responseSchema,
+          },
+        });
+        return (response.text || '').trim();
+      } catch (err) {
+        const parsed = parseGeminiError(err);
+        lastParsed = parsed;
+
+        if (!parsed.retryable) {
+          throw new AiServiceError(parsed.userMessage, parsed.httpStatus);
+        }
+
+        if (attempt < maxAttempts && baseDelayMs > 0) {
+          const jitter = Math.floor(Math.random() * 200);
+          await sleep(baseDelayMs * attempt + jitter);
+        }
+      }
+    }
+  }
+
+  throw new AiServiceError(
+    lastParsed?.userMessage || 'The AI assistant is experiencing temporary high demand. Please try again in a few seconds.',
+    lastParsed?.httpStatus || 503
+  );
+}
+
 export async function generateGroundedResponse(params: {
   question: string;
   history: Array<{ sender_type: string; content: string }>;
@@ -101,39 +266,44 @@ export async function generateGroundedResponse(params: {
     .join('\n\n');
 
   const ai = getAiClient();
-  const response = await ai.models.generateContent({
-    model: config.llmModel,
-    contents: prompt,
-    config: {
-      systemInstruction,
-      responseMimeType: 'application/json',
-      responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          inKnowledgeBase: {
-            type: Type.BOOLEAN,
-            description: 'True ONLY if the question is completely supported by the Active Knowledge Base.',
-          },
-          answer: {
-            type: Type.STRING,
-            description: 'Grounded answer using only Active Knowledge Base facts. Empty string if inKnowledgeBase is false.',
-          },
-          matchedEntryIds: {
-            type: Type.ARRAY,
-            items: { type: Type.STRING },
-            description: 'IDs of Knowledge Base entries used to answer.',
-          },
-          reason: {
-            type: Type.STRING,
-            description: 'Short explanation of grounding decision.',
-          },
-        },
-        required: ['inKnowledgeBase', 'answer', 'matchedEntryIds', 'reason'],
+  const models = Array.from(new Set([config.llmModel, config.llmFallbackModel].filter(Boolean)));
+  const responseSchema = {
+    type: Type.OBJECT,
+    properties: {
+      inKnowledgeBase: {
+        type: Type.BOOLEAN,
+        description: 'True ONLY if the question is completely supported by the Active Knowledge Base.',
+      },
+      answer: {
+        type: Type.STRING,
+        description: 'Grounded answer using only Active Knowledge Base facts. Empty string if inKnowledgeBase is false.',
+      },
+      matchedEntryIds: {
+        type: Type.ARRAY,
+        items: { type: Type.STRING },
+        description: 'IDs of Knowledge Base entries used to answer.',
+      },
+      reason: {
+        type: Type.STRING,
+        description: 'Short explanation of grounding decision.',
       },
     },
+    required: ['inKnowledgeBase', 'answer', 'matchedEntryIds', 'reason'],
+  };
+
+  const rawText = await generateGroundedContentWithFallback({
+    invokeModel: (args) =>
+      ai.models.generateContent({
+        model: args.model,
+        contents: args.contents,
+        config: args.config,
+      }),
+    models,
+    contents: prompt,
+    systemInstruction,
+    responseSchema,
   });
 
-  const rawText = (response.text || '').trim();
   if (!rawText) {
     return {
       inKnowledgeBase: false,

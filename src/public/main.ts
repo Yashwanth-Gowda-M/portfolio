@@ -1292,6 +1292,23 @@ class VisitorChatController {
     log.scrollTop = log.scrollHeight;
   }
 
+  private formatChatError(raw: unknown): string {
+    const str = String(raw || '').trim();
+    if (!str) return 'AI assistant is temporarily busy. Please try again in a few seconds.';
+    if (str.startsWith('{')) {
+      try {
+        const parsed = JSON.parse(str) as { error?: { code?: number; message?: string; status?: string } };
+        if (parsed?.error?.code === 503 || parsed?.error?.status === 'UNAVAILABLE') {
+          return 'The AI assistant is experiencing temporary high demand. Please try sending your message again in a few seconds.';
+        }
+        if (parsed?.error?.message) return parsed.error.message;
+      } catch {
+        // ignore parse failure
+      }
+    }
+    return str;
+  }
+
   private async sendChatMessage(text: string) {
     const msg = text.trim();
     if (!msg || !this.session || this.session.status === 'CLOSED') return;
@@ -1322,7 +1339,7 @@ class VisitorChatController {
           session_id: this.session.id,
           sender_type: 'SYSTEM',
           sender_name: 'System',
-          content: data.error,
+          content: this.formatChatError(data.error),
           created_at: new Date().toISOString(),
         });
       }
