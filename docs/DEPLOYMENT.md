@@ -19,7 +19,9 @@ Configure strictly these variables from `.env.example` in **Vercel â†’ Project â
 | `SECURITY_FROM_EMAIL` | **Server Only** | Security alert sender address (`security@<your-custom-domain>`) |
 | `GEMINI_API_KEY` | **Server Only** | Server-side Gemini API key |
 
-> **Vercel & Custom Domain Compatibility**: `NEXT_PUBLIC_APP_URL` is intentionally **not** required. All frontend API requests use relative paths (`/api/*`), and any absolute links inside server emails derive the active deployment origin dynamically from incoming request headers or Vercel's runtime `VERCEL_URL`.
+> **Vercel & Custom Domain Compatibility**:
+> - `NEXT_PUBLIC_APP_URL` is intentionally **not** required. All frontend API requests use relative paths (`/api/*`), and any absolute links inside server emails derive the active deployment origin dynamically from incoming request headers or Vercel's runtime `VERCEL_URL`.
+> - **Vercel "Sensitive" Toggle (`visibility: secret`)**: Vercel does **not** allow marking `NEXT_PUBLIC_*` variables as Sensitive (`Environment variables with a public framework prefix cannot use 'visibility: secret'`). Leave **Sensitive OFF** for `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY`, or name them `SUPABASE_URL` and `SUPABASE_ANON_KEY` instead (both are supported by the server).
 
 ---
 

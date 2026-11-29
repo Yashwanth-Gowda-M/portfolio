@@ -24,8 +24,8 @@ export const config = {
   port: parsePort(process.env.PORT, 3000),
 
   // Required Application Environment Variables (no NEXT_PUBLIC_APP_URL required)
-  supabaseUrl: (process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim(),
-  supabaseAnonKey: (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '').trim(),
+  supabaseUrl: (process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL || '').trim(),
+  supabaseAnonKey: (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY || '').trim(),
   supabaseServiceRoleKey,
   adminEmail: (process.env.ADMIN_EMAIL || '').trim().toLowerCase(),
   resendApiKey: (process.env.RESEND_API_KEY || '').trim(),
@@ -70,16 +70,16 @@ export interface EnvValidationResult {
   summary: string;
 }
 
-const REQUIRED_ENV_KEYS = [
-  'NEXT_PUBLIC_SUPABASE_URL',
-  'NEXT_PUBLIC_SUPABASE_ANON_KEY',
-  'SUPABASE_SERVICE_ROLE_KEY',
-  'ADMIN_EMAIL',
-  'RESEND_API_KEY',
-  'OTP_FROM_EMAIL',
-  'SECURITY_FROM_EMAIL',
-  'GEMINI_API_KEY',
-] as const;
+const REQUIRED_ENV_GROUPS: Array<{ label: string; keys: string[] }> = [
+  { label: 'NEXT_PUBLIC_SUPABASE_URL', keys: ['NEXT_PUBLIC_SUPABASE_URL', 'SUPABASE_URL'] },
+  { label: 'NEXT_PUBLIC_SUPABASE_ANON_KEY', keys: ['NEXT_PUBLIC_SUPABASE_ANON_KEY', 'SUPABASE_ANON_KEY'] },
+  { label: 'SUPABASE_SERVICE_ROLE_KEY', keys: ['SUPABASE_SERVICE_ROLE_KEY'] },
+  { label: 'ADMIN_EMAIL', keys: ['ADMIN_EMAIL'] },
+  { label: 'RESEND_API_KEY', keys: ['RESEND_API_KEY'] },
+  { label: 'OTP_FROM_EMAIL', keys: ['OTP_FROM_EMAIL'] },
+  { label: 'SECURITY_FROM_EMAIL', keys: ['SECURITY_FROM_EMAIL'] },
+  { label: 'GEMINI_API_KEY', keys: ['GEMINI_API_KEY'] },
+];
 
 function isValidHttpUrl(value: string): boolean {
   try {
@@ -100,13 +100,15 @@ export function validateRequiredEnv(): EnvValidationResult {
   const missing: string[] = [];
   const invalid: string[] = [];
 
-  for (const key of REQUIRED_ENV_KEYS) {
-    if (!process.env[key] || !String(process.env[key]).trim()) {
-      missing.push(key);
+  for (const group of REQUIRED_ENV_GROUPS) {
+    const hasValue = group.keys.some((k) => Boolean(process.env[k] && String(process.env[k]).trim()));
+    if (!hasValue) {
+      missing.push(group.label);
     }
   }
 
-  if (config.supabaseUrl && !isValidHttpUrl(config.supabaseUrl)) {
+  const runtimeSupabaseUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL || config.supabaseUrl || '').trim();
+  if (runtimeSupabaseUrl && !isValidHttpUrl(runtimeSupabaseUrl)) {
     invalid.push('NEXT_PUBLIC_SUPABASE_URL (must be a valid http/https URL)');
   }
   if (config.adminEmail && !isValidEmailAddress(config.adminEmail)) {
