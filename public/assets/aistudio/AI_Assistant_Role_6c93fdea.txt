@@ -1,0 +1,60 @@
+I have an existing personal Professional profile web application. I want to add a custom AI Chatbot feature with identity verification, a backend-managed Knowledge Base (KB), live admin monitoring/takeover, and an automated 5-minute escalation/fallback flow.
+
+Before writing code, please inspect my current project structure, tech stack (frontend, backend, database, auth/hosting), and package dependencies so your implementation integrates seamlessly with my existing setup.
+
+Here are the exact requirements and user flows I need you to build:
+
+### 1. Pre-Chat Identity Verification Gate (Mandatory)
+Before any visitor can interact with the AI chatbot, they must complete a step-by-step verification form or conversational onboarding flow collecting:
+1. **Full Name**
+2. **Who are you?** (e.g., HR, Consultancy, Hiring Manager, Visitor, Other)
+3. **How did you get my profile?** (e.g.,WhatsApp Forward, Reference, Naukri, LinkedIn, Other)
+4. **Mobile Number** (with country code selector, defaulting to +91)
+5. **Company mail address**
+6. **OTP Verification**: Send an OTP to verify the email address. *(Note: resend for otp).*
+
+**Database Requirement:** Once verified, create a `VisitorSession` record in the database storing all verified details, timestamp, IP/device metadata (if applicable), and session status (`AI_ACTIVE`, `WAITING_FOR_ADMIN`, `ADMIN_TAKEOVER`, `CLOSED`).
+
+---
+
+### 2. Knowledge Base (KB) & Chatbot Logic
+- **Backend KB Management:** Create an Admin UI/API where I can easily add, edit, and delete Q&A pairs, biodata facts, Work experience details, working locations preferences, and custom instructions.
+- **Strict Grounding:** The chatbot must answer visitor questions **strictly** using the information provided in the backend KB. It must not hallucinate or make up  details about me (Yashwanth).
+- **Chat Logging:** Every single message (both visitor questions and bot/admin responses) must be saved in real-time to the database linked to the `VisitorSession`.
+
+---
+
+### 3. Out-of-KB Escalation & 5-Minute Live Takeover Timer
+Implement the following exact conversational state machine when a visitor asks a question that cannot be answered from the Knowledge Base:
+
+1. **Trigger Escalation:**
+   - The chatbot must respond with:
+     *"That's outside my current knowledge base. Let me notify Yashwanth about this—please wait for a little while."*
+   - Log this unanswered question in an `UnansweredQuestions` table/flag in the DB so I can review and add it to the KB later.
+   - Change the session state to `WAITING_FOR_ADMIN` and trigger an immediate high-priority notification to me.
+
+2. **5-Minute Wait & Fallback:**
+   - Start a reliable 5-minute server-side timer (or scheduled job/socket timeout) for that session.
+   - **Scenario A (I take over within 5 minutes):** If I click "Take Over Chat" in my Admin Dashboard within 5 minutes, cancel the timer, switch the session to `ADMIN_TAKEOVER`, pause the AI bot, and let me chat directly with the visitor in real time.
+   - **Scenario B (I do NOT take over within 5 minutes):** Once 5 minutes elapse without admin intervention, the system automatically sends this message to the visitor:
+     *"It seems Yashwanth is currently away or busy with work. Please reach out to him directly via Instagram or WhatsApp."*
+     *(Include clickable buttons/links for my WhatsApp and Instagram configured via environment variables, and reset/keep the bot available for any other KB questions).*
+
+---
+
+### 4. Real-Time Admin Notifications & Live Monitoring Dashboard
+Build a protected Admin Dashboard route (e.g., `/admin/chats`) with the following capabilities:
+- **Instant Notifications:** Notify me as soon as a visitor completes OTP verification and starts chatting, and send an urgent alert when an Out-of-KB question is asked. *(Support browser push/sound alerts in the admin panel, plus a clean webhook/service hook for WhatsApp/Telegram/Email notifications so I get alerted on my phone).*
+- **Live Chat Monitor:** Use WebSockets (e.g., Socket.io, Supabase Realtime, or SSE depending on my existing stack) so I can watch active conversations happen live in real time.
+- **Human Takeover Controls:**
+  - A **"Take Over Chat"** button to mute the AI and let me reply directly as Yashwanth.
+  - A **"Hand Back to AI"** button to return control to the chatbot when I'm done.
+  - A quick **"Add to KB"** button next to unanswered questions so I can save my answer into the Knowledge Base for future visitors.
+
+---
+
+### Execution Plan
+Please proceed in the following order:
+1. **Analyze** my existing codebase and propose the exact database schema, real-time architecture, and file changes needed.
+2. **Confirm** any environment variables I will need to provide (e.g., LLM API key, OTP provider keys, WhatsApp/Instagram URLs).
+3. **Implement** the database models, backend APIs + WebSocket handlers + 5-minute timer logic, the Visitor Chat Widget (with OTP flow), and the Admin Live Monitor & KB Manager UI.

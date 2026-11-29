@@ -1,0 +1,200 @@
+{
+  "profile": {
+    "full_name": "Yashwanth Gowda M",
+    "headline": "Sr. DevOps Engineer",
+    "location": "Kunigal, Tumakuru, Karnataka",
+    "projects_completed_count": 6,
+    "availability_status": "Ready=True  OpenToWork=True"
+  },
+  "summary": "I'm Yashwanth Gowda M, a Senior DevOps Engineer with a strong passion for designing, automating, and optimizing cloud infrastructure. With a background in Electrical Engineering from SJBIT, I've built my career around solving complex infrastructure challenges through automation, scalability, and reliability.",
+  "experience": [
+    {
+      "company": "HCLTech",
+      "role": "Sr. Platform Operations Engineer",
+      "start_date": "2025-10",
+      "end_date": "2026-05",
+      "roles": [
+        "Lead end-to-end management of enterprise Pivotal GemFire distributed data grid clusters across multiple environments.",
+        "Act as the primary SME for cluster architecture, performance tuning, capacity planning, and production stability.",
+        "Own critical incident management, perform RCA, and implement long-term reliability improvements.",
+        "Design and implement high availability and disaster recovery strategies for mission-critical clusters.",
+        "Drive automation initiatives using Ansible, Shell, and Python to standardize deployments and reduce manual operations.",
+        "Collaborate with application, DevOps, and infrastructure teams to resolve performance bottlenecks and improve platform reliability.",
+        "Define platform standards, enforce security controls (LDAP/SSL, patching), and mentor junior engineers."
+      ],
+      "skills": [
+        "Pivotal GemFire", "VMware Tanzu GemFire", "Apache Geode", "GFSH", "Distributed Data Grids",
+        "Java (JDK)", "JVM Performance Tuning", "G1GC", "Linux (RHEL/CentOS)", "Ansible",
+        "Python", "Bash/Shell Scripting", "GemFire WAN Replication", "HA & DR", "GemFire Pulse",
+        "JMX", "Prometheus", "Grafana", "Splunk", "LDAP", "SSL/TLS", "RBAC",
+        "OS Patching", "RCA", "Capacity Planning"
+      ]
+    },
+    {
+      "company": "HCLTech",
+      "role": "Platform Operations Engineer",
+      "start_date": "2024-01",
+      "end_date": "2025-10",
+      "roles": [
+        "Provided operational support by managing secure and stable GemFire environments.",
+        "Configured, upgraded, and scaled GemFire clusters including version management and node expansion.",
+        "Monitored performance, capacity, and system health to ensure optimal efficiency.",
+        "Implemented alerting and dashboards using monitoring tools to improve system visibility.",
+        "Designed and validated backup, restore, and disaster recovery procedures.",
+        "Performed regular OS patching and vulnerability remediation to maintain platform security."
+      ],
+      "skills": [
+        "VMware Tanzu GemFire", "Apache Geode", "GFSH", "Java (JDK)", "JVM Tuning",
+        "Linux (RHEL/CentOS)", "Bash/Shell Scripting", "Python", "Ansible", "GemFire Pulse",
+        "JMX", "Prometheus", "Grafana", "Splunk", "TLS/SSL", "LDAP/RBAC",
+        "GemFire WAN Replication", "NFS/SAN Storage"
+      ]
+    },
+    {
+      "company": "HCLTech",
+      "role": "Graduate Engineer Trainee",
+      "start_date": "2022-09",
+      "end_date": "2024-01",
+      "roles": [
+        "Monitored and troubleshot platform infrastructure by tracking performance and resolving issues.",
+        "Supported developers in improving platform reliability and performance.",
+        "Assisted in automation tasks to enhance operational efficiency and consistency.",
+        "Participated in platform planning, deployment, and implementation of new initiatives.",
+        "Gained hands-on experience with distributed systems, cloud fundamentals, and enterprise platform operations."
+      ],
+      "skills": ["Linux", "Shell", "MS Excel"]
+    }
+  ],
+  "education": [
+    {
+      "level": "B.E in Electrical & Electronics",
+      "institute": "S J B Institute of Technology, Kengeri",
+      "year_of_passing": "2018 - 2022",
+      "marks": "-"
+    },
+    {
+      "level": "HSC / Intermediate",
+      "institute": "Jnana Sampada PU College, Kunigal",
+      "year_of_passing": "2016 - 2018",
+      "marks": "-"
+    },
+    {
+      "level": "SSC / High School",
+      "institute": "Jnana Bharathi English High School, Kunigal",
+      "year_of_passing": "2015 - 2016",
+      "marks": "-"
+    }
+  ],
+  "certs": [
+    {
+      "name": "AWS Certified Cloud Practitioner",
+      "issuer": "AWS",
+      "valid_from": "2025-02",
+      "valid_to": "2028-02",
+      "credential_url": ""
+    },
+    {
+      "name": "Cisco Verified CyberOps Associate",
+      "issuer": "Cisco Networking Academy",
+      "valid_from": "2024",
+      "valid_to": null,
+      "credential_url": ""
+    }
+  ],
+  "skills": {
+    "Cloud": ["AWS", "Amazon EKS", "EC2", "VPC", "IAM"],
+    "Kubernetes": ["Kubernetes", "Helm", "Docker"],
+    "CI/CD": ["GitHub Actions", "CI/CD", "Trivy", "Jenkins", "ArgoCD"],
+    "Automation & Scripting": ["Ansible", "Python", "Bash/Shell Scripting"],
+    "Monitoring & Observability": ["GemFire Pulse", "JMX", "Prometheus", "Grafana", "Splunk"],
+    "Operating Systems & Infrastructure": ["Linux (RHEL)", "High Availability (HA)", "Disaster Recovery (DR)", "OS Patching"],
+    "Security & Compliance": ["LDAP", "SSL/TLS", "RBAC", "Vulnerability Remediation"],
+    "Operations & Architecture": ["Cluster Architecture", "Incident Management", "Root Cause Analysis (RCA)", "Platform Standardization"]
+  },
+  "achievements": [
+    {
+      "title": "HCL Silver Club Member Award (HCL Jewels Silver Club) - 5X",
+      "description": "Awarded for exceptional contributions in New Relic dashboard development, 100% delivery, operational excellence, negligible error rates, and reducing incident counts by 97%.",
+      "image_url": "",
+      "proof_url": ""
+    },
+    {
+      "title": "HCL Rewards & Recognition (R&R) Award",
+      "description": "Honored for exceptional performance, consistent delivery excellence, and significant contributions to platform reliability, monitoring, and incident reduction.",
+      "image_url": "",
+      "proof_url": ""
+    }
+  ],
+  "projects": [
+    {
+      "title": "EKS upgrade runbook",
+      "description": "Backup and upgrade of my-eks-cluster from Kubernetes 1.34 to 1.36 on us-east-1.",
+      "tech": ["Amazon EKS", "Kubernetes", "Velero"],
+      "image_url": "",
+      "links": []
+    },
+    {
+      "title": "MyURLs dashboard",
+      "description": "URL dashboard deployed with Docker and GitHub Actions to a personal VM, with a Trivy security gate.",
+      "tech": ["Docker", "GitHub Actions", "Trivy"],
+      "image_url": "",
+      "links": []
+    },
+    {
+      "title": "Personal Artifactory",
+      "description": "A secure, self-hosted artifact repository for storing, organizing, and sharing files with role-based access control, temporary sharing, audit logging, REST APIs, CLI support, and efficient large-file management.",
+      "tech": ["Node.js 22", "JavaScript (ES6)", "SQLite (node:sqlite)", "Vanilla JavaScript", "Nginx", "Systemd", "Bash", "cURL", "REST API", "SHA-256", "scrypt Authentication", "CSRF Protection", "GitHub Actions"],
+      "image_url": "",
+      "links": []
+    },
+    {
+      "title": "CardSplit",
+      "description": "Credit Card Bill Splitter is a web application that automates credit card bill processing by extracting PDF transactions, organizing expenses, tracking cardholders, splitting payments, generating reports, and securely storing data.",
+      "tech": ["React", "TypeScript", "Vite", "Tailwind CSS", "Supabase", "PDF.js", "jsPDF", "jsPDF-AutoTable", "Lucide React", "HTML5", "CSS3"],
+      "image_url": "",
+      "links": []
+    },
+    {
+      "title": "Images2toPDF",
+      "description": "A browser-based image and PDF toolkit that converts images to PDF, extracts PDF pages as images, merges PDFs, and processes files locally for complete privacy and fast performance.",
+      "tech": ["HTML5", "CSS3", "Vanilla JavaScript (ES6)", "PDF-Lib", "PDF.js", "JSZip", "Google Fonts"],
+      "image_url": "",
+      "links": []
+    },
+    {
+      "title": "Assignment Submission Portal",
+      "description": "A full-stack academic platform that enables assignment management, student group formation, project submissions, role-based access control, real-time tracking, feedback management, and secure workflow automation.",
+      "tech": ["Python", "Flask", "React", "TypeScript", "PostgreSQL", "Redis", "SQLAlchemy", "Alembic", "Docker", "Docker Compose", "HTML5", "CSS3", "Tailwind CSS", "JWT Authentication", "REST API", "GitHub Actions"],
+      "image_url": "",
+      "links": []
+    }
+  ],
+  "contact": {
+    "email": "yashwanthgowdam0@gmail.com",
+    "phone": "+91 8296740180",
+    "location": "Kunigal, Tumakuru, Karnataka",
+    "whatsapp_url": "",
+    "instagram_url": ""
+  },
+  "socialLinks": [
+    {
+      "platform": "linkedin",
+      "label": "www.linkedin.com/in/yashwanthgowdam",
+      "url": "https://www.linkedin.com/in/yashwanthgowdam"
+    },
+    {
+      "platform": "github",
+      "label": "github.com/YashwanthGowdaM",
+      "url": "https://github.com/YashwanthGowdaM"
+    }
+  ],
+  "websiteConfig": {
+    "site_title": "Yashwanth Gowda M · Sr. DevOps Engineer",
+    "site_description": "Senior DevOps Engineer specializing in Cloud Infrastructure, Kubernetes, GemFire, Automation, and Reliability.",
+    "brand_prompt_text": "~/MYG $",
+    "hero_status_label": "deployment/portfolio · Running",
+    "contact_subtitle": "Open to senior DevOps and platform roles.",
+    "footer_text": "Powered by Supabase, Resend & Server-Side AI",
+    "default_theme": "dark"
+  }
+}
