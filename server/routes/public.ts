@@ -1,7 +1,6 @@
 import { Router } from 'express';
 import { config, getIntegrationStatus, validateRequiredEnv } from '../config.js';
 import { getPublicSupabaseConfig, getSupabaseAdmin, isSupabaseConfigured } from '../supabase.js';
-import { processDueEscalations } from '../escalation.js';
 
 export const publicRouter = Router();
 
@@ -262,10 +261,4 @@ publicRouter.get('/portfolio', async (_req, res) => {
     console.error('GET /api/portfolio error:', err);
     return res.status(500).json({ configured: true, error: 'Failed to load portfolio from database.' });
   }
-});
-
-// Idempotent scheduled sweep for Vercel Cron (uses atomic DB claim RPC)
-publicRouter.all('/cron/escalations', async (_req, res) => {
-  const processed = await processDueEscalations();
-  return res.json({ ok: true, processed });
 });

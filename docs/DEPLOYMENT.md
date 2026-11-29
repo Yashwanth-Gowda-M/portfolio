@@ -23,18 +23,29 @@ Configure strictly these variables from `.env.example` in **Vercel → Project �
 
 ---
 
-## 2. Supabase Database, RLS, Storage & Edge Functions
+## 2. Supabase Database, RLS, Storage & Automatic Escalation Scheduler
 
-1. **Run SQL migrations in order** inside the Supabase SQL Editor:
+The 5-minute chat escalation timeout runs **inside Supabase PostgreSQL via `pg_cron`** (`SELECT public.process_due_escalations();` every minute), so it runs reliably even when the visitor goes offline and requires **zero Vercel Pro Cron Jobs** (100% compatible with the **Vercel Hobby** plan).
+
+1. **Enable `pg_cron` Extension in Supabase** (recommended before running migration 004):
+   - Open Supabase Dashboard → **Database → Extensions**.
+   - Search for `pg_cron` and enable it if it is not already active.
+2. **Run SQL migrations in order** inside the Supabase SQL Editor:
    - `supabase/migrations/001_initial_schema.sql`
    - `supabase/migrations/002_rls_and_functions.sql`
-   - *(Optional)* `supabase/migrations/003_optional_pg_cron.sql`
-2. **Deploy the Escalation Edge Function** (optional redundancy alongside Vercel Cron):
-   ```bash
-   supabase functions deploy process-escalations --no-verify-jwt
+   - `supabase/migrations/003_optional_pg_cron.sql`
+   - `supabase/migrations/004_supabase_escalation_scheduler.sql`
+3. **Verify the `pg_cron` job in Supabase SQL Editor**:
+   ```sql
+   SELECT jobid, jobname, schedule, command, active
+   FROM cron.job
+   WHERE jobname = 'process-due-escalations-every-minute';
    ```
-3. **Verify Realtime**:
-   Confirm `chat_messages`, `visitor_sessions`, `unanswered_questions`, and `security_events` appear under **Database → Replication → supabase_realtime**.
+   If `pg_cron` was enabled *after* running `004`, run only the `cron.schedule(...)` block at the bottom of `004_supabase_escalation_scheduler.sql`.
+4. **Optional Authenticated Edge Function (`process-escalations`)**:
+   - The `supabase/functions/process-escalations/index.ts` Edge Function is no longer required for scheduling because `pg_cron` invokes `public.process_due_escalations()` directly. If deployed, do **not** use `--no-verify-jwt`; callers must present the `SUPABASE_SERVICE_ROLE_KEY` Bearer token.
+5. **Verify Realtime**:
+   Confirm `chat_messages`, `visitor_sessions`, `unanswered_questions`, and `security_events` appear under **Database → Replication → supabase_realtime** so visitor and admin portals receive timeout and takeover updates automatically.
 
 ---
 

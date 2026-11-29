@@ -1,18 +1,34 @@
 // Supabase Edge Function: process-escalations
-// Atomically claims due 5-minute escalation jobs and sends the fallback message
-// so escalation timeouts remain reliable even in serverless deployments.
+// Authenticated wrapper invoking the atomic public.process_due_escalations() PostgreSQL RPC.
+// Primary periodic execution is handled directly by Supabase pg_cron every minute;
+// this endpoint requires the Supabase Service Role Bearer token and blocks unauthenticated callers.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
-const FALLBACK_MESSAGE =
-  'It seems Yashwanth is currently away or busy with work. Please reach out to him directly via Instagram or WhatsApp.';
+function safeTimingEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
 
-Deno.serve(async () => {
-  const supabaseUrl = Deno.env.get('SUPABASE_URL');
-  const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+Deno.serve(async (req: Request) => {
+  const supabaseUrl = Deno.env.get('SUPABASE_URL') || '';
+  const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
   if (!supabaseUrl || !serviceRoleKey) {
     return new Response(JSON.stringify({ error: 'Missing Supabase credentials' }), {
       status: 500,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
+  const authHeader = req.headers.get('authorization') || '';
+  const bearerToken = authHeader.replace(/^Bearer\s+/i, '').trim();
+  if (!bearerToken || !safeTimingEqual(bearerToken, serviceRoleKey)) {
+    return new Response(JSON.stringify({ error: 'Unauthorized' }), {
+      status: 401,
       headers: { 'Content-Type': 'application/json' },
     });
   }
@@ -21,62 +37,16 @@ Deno.serve(async () => {
     auth: { persistSession: false, autoRefreshToken: false },
   });
 
-  const { data: claimedJobs, error: claimErr } = await supabase.rpc('claim_due_escalation_jobs');
-  if (claimErr) {
-    return new Response(JSON.stringify({ error: claimErr.message }), {
+  const { data: processedRows, error } = await supabase.rpc('process_due_escalations');
+  if (error) {
+    return new Response(JSON.stringify({ error: error.message }), {
       status: 500,
       headers: { 'Content-Type': 'application/json' },
     });
   }
 
-  const { data: contact } = await supabase
-    .from('contact_info')
-    .select('whatsapp_url, instagram_url')
-    .eq('is_published', true)
-    .limit(1)
-    .maybeSingle();
-
-  const whatsappUrl = contact?.whatsapp_url || '';
-  const instagramUrl = contact?.instagram_url || '';
-
-  let processed = 0;
-  for (const job of claimedJobs ?? []) {
-    await supabase.from('chat_messages').insert({
-      session_id: job.session_id,
-      sender_type: 'SYSTEM',
-      sender_name: 'System',
-      content: FALLBACK_MESSAGE,
-      metadata: {
-        type: 'ESCALATION_TIMEOUT',
-        whatsappUrl,
-        instagramUrl,
-        escalationJobId: job.id,
-      },
-    });
-
-    await supabase
-      .from('visitor_sessions')
-      .update({
-        status: 'AI_ACTIVE',
-        escalation_status: 'TIMED_OUT',
-        escalation_deadline_at: null,
-        last_message_at: new Date().toISOString(),
-      })
-      .eq('id', job.session_id)
-      .eq('status', 'WAITING_FOR_ADMIN');
-
-    if (job.unanswered_question_id) {
-      await supabase
-        .from('unanswered_questions')
-        .update({ status: 'TIMED_OUT' })
-        .eq('id', job.unanswered_question_id)
-        .eq('status', 'PENDING');
-    }
-
-    processed += 1;
-  }
-
-  return new Response(JSON.stringify({ ok: true, processed }), {
+  const rows = Array.isArray(processedRows) ? processedRows : [];
+  return new Response(JSON.stringify({ ok: true, processed: rows.length, rows }), {
     status: 200,
     headers: { 'Content-Type': 'application/json' },
   });

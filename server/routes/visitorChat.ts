@@ -462,6 +462,15 @@ visitorChatRouter.post('/chat/message', requireVisitorAuth, async (req, res) => 
       origin: getRequestOrigin(req),
     });
 
+    if (escalation.aborted || !escalation.escalationJob) {
+      return res.json({
+        ok: true,
+        sessionStatus: escalation.sessionStatus,
+        visitorMessage: visitorMsg,
+        replyMessage: null,
+      });
+    }
+
     return res.json({
       ok: true,
       sessionStatus: 'WAITING_FOR_ADMIN',
