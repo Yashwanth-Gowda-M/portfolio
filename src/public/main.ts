@@ -309,7 +309,7 @@ function renderPortfolio(D: PortfolioPayload) {
           exs
             .map(
               (e, i) =>
-                `<details class="tr" ${i ? '' : 'open'}><summary ${cx(EC)}><span class="mu">${exs.length - i}</span><span class="k">${E(e.role)}</span><span>${E(e.company)}</span><span>${E(fmt(e.from))}</span><span>${E(fmt(e.to))}</span><span>${E(dur(e))}</span><span class="${e.to ? 'mu' : 's'}">${e.to ? 'Completed' : 'Active'}</span></summary><div class="dd"><div class="dl">Responsibilities</div><ul>${e.roles.map((r) => `<li>${E(r)}</li>`).join('')}</ul><div class="dl">Tech stack</div><div class="sk">${e.skills.map((s) => `<span class="pill">${E(s)}</span>`).join('')}</div></div></details>`
+                `<details class="tr"><summary ${cx(EC)}><span class="mu">${exs.length - i}</span><span class="k">${E(e.role)}</span><span>${E(e.company)}</span><span>${E(fmt(e.from))}</span><span>${E(fmt(e.to))}</span><span>${E(dur(e))}</span><span class="${e.to ? 'mu' : 's'}">${e.to ? 'Completed' : 'Active'}</span></summary><div class="dd"><div class="dl">Responsibilities</div><ul>${e.roles.map((r) => `<li>${E(r)}</li>`).join('')}</ul><div class="dl">Tech stack</div><div class="sk">${e.skills.map((s) => `<span class="pill">${E(s)}</span>`).join('')}</div></div></details>`
             )
             .join('') +
           `<div class="mu" style="padding-top:10px"># click a revision to expand responsibilities · total ${totalYrs} years</div>`
@@ -711,6 +711,8 @@ class VisitorChatController {
   private publicLinks = { whatsappUrl: '', instagramUrl: '' };
   private supabasePublic: { url: string; anonKey: string } | null = null;
   private realtimeSubscribed = false;
+  private pendingTyping = false;
+  private optimisticText: string | null = null;
 
   async init() {
     const cw = $('#cw');
@@ -794,6 +796,12 @@ class VisitorChatController {
     if (!msg || !msg.id || this.seenMessageIds.has(msg.id)) return;
     this.seenMessageIds.add(msg.id);
     this.messages.push(msg);
+    if (msg.sender_type === 'VISITOR' && this.optimisticText && msg.content.trim() === this.optimisticText) {
+      this.optimisticText = null;
+    }
+    if (msg.sender_type === 'AI' || msg.sender_type === 'ADMIN') {
+      this.pendingTyping = false;
+    }
     this.renderMessages();
   }
 
@@ -890,31 +898,43 @@ class VisitorChatController {
   }
 
   private updateStatusBadge() {
+    const titleEl = $('#chatTitle');
     const badge = $('#chatStatusBadge');
+    const dot = $('#chatStatusDot');
     const ci = $<HTMLInputElement>('#ci');
     const sendBtn = $<HTMLButtonElement>('#cf button');
-    if (!badge || !this.session) return;
-    const map: Record<VisitorSessionInfo['status'], { text: string; cls: string }> = {
-      AI_ACTIVE: { text: 'AI assistant · online', cls: 'st' },
-      WAITING_FOR_ADMIN: { text: 'Notifying Yashwanth (5m window)…', cls: 'st warn' },
-      ADMIN_TAKEOVER: { text: 'Yashwanth joined · Live', cls: 'st' },
-      CLOSED: { text: 'Session closed', cls: 'st bad' },
+    if (!badge) return;
+
+    if (this.step !== 'CHAT' || !this.session) {
+      if (titleEl) titleEl.textContent = "Yashwanth's Assistant";
+      badge.textContent = this.step === 'OTP' ? 'Email OTP verification' : 'Identity check · required';
+      if (dot) dot.className = 'ch-dot warn';
+      return;
+    }
+
+    const map: Record<VisitorSessionInfo['status'], { title: string; text: string; dot: string }> = {
+      AI_ACTIVE: { title: "Yashwanth's Assistant", text: 'online · replies instantly', dot: 'ch-dot' },
+      WAITING_FOR_ADMIN: { title: 'Yashwanth Gowda M', text: 'notifying Yashwanth (5m window)…', dot: 'ch-dot warn' },
+      ADMIN_TAKEOVER: { title: 'Yashwanth Gowda M', text: 'live in chat', dot: 'ch-dot' },
+      CLOSED: { title: 'Yashwanth Gowda M', text: 'session closed', dot: 'ch-dot bad' },
     };
     const info = map[this.session.status] || map.AI_ACTIVE;
+    if (titleEl) titleEl.textContent = info.title;
     badge.textContent = info.text;
-    badge.className = info.cls;
+    if (dot) dot.className = info.dot;
+
     if (ci && sendBtn) {
       const disabled = this.session.status === 'CLOSED';
       ci.disabled = disabled;
       sendBtn.disabled = disabled;
       ci.placeholder =
         this.session.status === 'ADMIN_TAKEOVER'
-          ? 'Chatting live with Yashwanth…'
+          ? 'Message Yashwanth…'
           : this.session.status === 'WAITING_FOR_ADMIN'
-            ? 'Waiting for Yashwanth (you can add details)…'
+            ? 'Waiting for Yashwanth (add details)…'
             : this.session.status === 'CLOSED'
               ? 'Session closed'
-              : 'Ask about experience, skills, projects…';
+              : 'Type a message…';
     }
   }
 
@@ -923,6 +943,7 @@ class VisitorChatController {
     if (!cw) return;
     const body = cw.querySelector('#cwBody');
     if (!body) return;
+    this.updateStatusBadge();
 
     if (this.step === 'LOADING') {
       body.innerHTML = `<div style="padding:24px;color:var(--mut);font-size:13px" class="mono">Checking verification session…</div>`;
@@ -1092,10 +1113,12 @@ class VisitorChatController {
     // CHAT STEP
     body.innerHTML = `
       <div id="log" aria-live="polite"></div>
-      <div class="chips" id="chips"></div>
+      <div class="chips" id="chips" aria-label="Quick questions"></div>
       <form id="cf">
-        <input id="ci" placeholder="Ask about experience, skills, projects…" aria-label="Ask a question" autocomplete="off">
-        <button class="btn" style="margin:6px 8px 6px 0">Send</button>
+        <input id="ci" placeholder="Type a message…" aria-label="Ask a question" autocomplete="off">
+        <button type="submit" aria-label="Send message" title="Send">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"/></svg>
+        </button>
       </form>
     `;
 
@@ -1143,28 +1166,83 @@ class VisitorChatController {
     }, 1000);
   }
 
+  private formatChatTime(iso?: string): string {
+    try {
+      const d = iso ? new Date(iso) : new Date();
+      if (Number.isNaN(d.getTime())) return '';
+      return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    } catch {
+      return '';
+    }
+  }
+
+  private createTickSvg(): SVGSVGElement {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 18 12');
+    svg.setAttribute('class', 'mtick');
+    svg.setAttribute('aria-hidden', 'true');
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('fill', 'none');
+    path.setAttribute('stroke', 'currentColor');
+    path.setAttribute('stroke-width', '1.6');
+    path.setAttribute('stroke-linecap', 'round');
+    path.setAttribute('stroke-linejoin', 'round');
+    path.setAttribute('d', 'M1.5 6.5l3 3 6.5-7M6.5 6.5l3 3 6.5-7');
+    svg.appendChild(path);
+    return svg;
+  }
+
   private renderMessages() {
     const log = $('#log');
     if (!log) return;
     log.innerHTML = '';
-    for (const m of this.messages) {
+
+    const items: ChatMessage[] = [...this.messages];
+    if (this.optimisticText) {
+      items.push({
+        id: 'optimistic-msg',
+        session_id: this.session?.id || '',
+        sender_type: 'VISITOR',
+        sender_name: 'You',
+        content: this.optimisticText,
+        created_at: new Date().toISOString(),
+      });
+    }
+
+    for (const m of items) {
+      const isEscalationTimeout = m.metadata?.type === 'ESCALATION_TIMEOUT';
+
+      if (m.sender_type === 'SYSTEM' && !isEscalationTimeout) {
+        const sys = document.createElement('div');
+        sys.className = 'm sys';
+        sys.textContent = m.content;
+        log.appendChild(sys);
+        continue;
+      }
+
       const div = document.createElement('div');
       div.className = m.sender_type === 'VISITOR' ? 'm u' : m.sender_type === 'ADMIN' ? 'm b adm' : 'm b';
 
-      if (m.sender_type === 'ADMIN' || m.sender_type === 'SYSTEM') {
-        const tag = document.createElement('div');
-        tag.className = 'mtag';
-        tag.textContent = m.sender_type === 'ADMIN' ? `${m.sender_name || 'Yashwanth'} (Live)` : 'System';
-        div.appendChild(tag);
+      if (m.sender_type === 'ADMIN') {
+        const sender = document.createElement('div');
+        sender.className = 'msender';
+        sender.textContent = `${m.sender_name || 'Yashwanth Gowda M'} · Live`;
+        div.appendChild(sender);
+      } else if (m.sender_type === 'AI' || isEscalationTimeout) {
+        const sender = document.createElement('div');
+        sender.className = 'msender';
+        sender.textContent = 'AI Assistant';
+        div.appendChild(sender);
       }
 
       const bodyText = document.createElement('div');
+      bodyText.className = 'mbody';
       bodyText.textContent = m.content;
       div.appendChild(bodyText);
 
-      if (m.metadata?.type === 'ESCALATION_TIMEOUT') {
-        const wa = safeHref(m.metadata.whatsappUrl || this.publicLinks.whatsappUrl);
-        const ig = safeHref(m.metadata.instagramUrl || this.publicLinks.instagramUrl);
+      if (isEscalationTimeout) {
+        const wa = safeHref(m.metadata?.whatsappUrl || this.publicLinks.whatsappUrl);
+        const ig = safeHref(m.metadata?.instagramUrl || this.publicLinks.instagramUrl);
         if (wa || ig) {
           const actions = document.createElement('div');
           actions.className = 'mact';
@@ -1190,8 +1268,27 @@ class VisitorChatController {
         }
       }
 
+      const meta = document.createElement('div');
+      meta.className = 'mmeta';
+      const timeSpan = document.createElement('span');
+      timeSpan.textContent = this.formatChatTime(m.created_at);
+      meta.appendChild(timeSpan);
+      if (m.sender_type === 'VISITOR') {
+        meta.appendChild(this.createTickSvg());
+      }
+      div.appendChild(meta);
+
       log.appendChild(div);
     }
+
+    if (this.pendingTyping) {
+      const typing = document.createElement('div');
+      typing.className = 'm b typing';
+      typing.setAttribute('aria-label', 'Assistant is typing');
+      typing.innerHTML = '<i></i><i></i><i></i>';
+      log.appendChild(typing);
+    }
+
     log.scrollTop = log.scrollHeight;
   }
 
@@ -1204,6 +1301,10 @@ class VisitorChatController {
     if (input) input.disabled = true;
     if (sendBtn) sendBtn.disabled = true;
 
+    this.optimisticText = msg;
+    this.pendingTyping = this.session.status !== 'ADMIN_TAKEOVER';
+    this.renderMessages();
+
     try {
       const res = await fetch('/api/visitor/chat/message', {
         method: 'POST',
@@ -1211,6 +1312,8 @@ class VisitorChatController {
         body: JSON.stringify({ message: msg }),
       });
       const data = await res.json();
+      this.optimisticText = null;
+      this.pendingTyping = false;
       if (data.visitorMessage) this.appendMessage(data.visitorMessage);
       if (data.replyMessage) this.appendMessage(data.replyMessage);
       if (!res.ok && data.error) {
@@ -1227,7 +1330,10 @@ class VisitorChatController {
         this.session.status = data.sessionStatus;
         this.updateStatusBadge();
       }
+      this.renderMessages();
     } catch {
+      this.optimisticText = null;
+      this.pendingTyping = false;
       this.appendMessage({
         id: `err-${Date.now()}`,
         session_id: this.session.id,
@@ -1237,6 +1343,8 @@ class VisitorChatController {
         created_at: new Date().toISOString(),
       });
     } finally {
+      this.optimisticText = null;
+      this.pendingTyping = false;
       if (input && this.session.status !== 'CLOSED') input.disabled = false;
       if (sendBtn && this.session.status !== 'CLOSED') sendBtn.disabled = false;
       input?.focus();
