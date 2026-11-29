@@ -1,25 +1,22 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { config } from '../config.js';
-import {
-  createSupabaseAuthClient,
-  getSupabaseAdmin,
-  isSupabaseAuthConfigured,
-  isSupabaseConfigured,
-} from '../supabase.js';
+import { getSupabaseAdmin, isSupabaseConfigured } from '../supabase.js';
 import {
   ADMIN_COOKIE_NAME,
   checkRateLimit,
   clearAuthCookie,
   extractAdminToken,
+  generateOtpCode,
   generateSessionToken,
   getClientMeta,
   hashSecretValue,
   recordSecurityEvent,
   requireAdminAuth,
+  safeTimingEqual,
   setAuthCookie,
 } from '../security.js';
-import { sendSecurityAlertEmail } from '../email.js';
+import { EmailTemplates, sendResendEmail, sendSecurityAlertEmail } from '../email.js';
 import { broadcastToAdmins } from '../realtime.js';
 
 export const adminAuthRouter = Router();
@@ -32,10 +29,6 @@ const verifyOtpSchema = z.object({
   email: z.string().trim().email().max(254),
   otp: z.string().trim().regex(/^\d{6}$/, 'OTP must be a 6-digit code'),
 });
-
-// Track per-admin resend cooldown and failed OTP counters in memory + Supabase security_events
-const lastAdminOtpSentAt = new Map<string, number>();
-const failedOtpCounters = new Map<string, { count: number; resetAt: number }>();
 
 function isAuthorizedAdminEmail(email: string): boolean {
   if (!config.adminEmail) return false;
@@ -129,10 +122,16 @@ async function handleUnauthorizedAttempt(params: {
 }
 
 adminAuthRouter.post('/request-otp', async (req, res) => {
-  if (!isSupabaseAuthConfigured() || !config.adminEmail) {
+  if (!isSupabaseConfigured() || !config.adminEmail) {
     return res.status(503).json({
       error:
-        'Administrator authentication is not configured. Ensure NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY, and ADMIN_EMAIL are set.',
+        'Administrator authentication is not configured. Ensure SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, and ADMIN_EMAIL are set.',
+    });
+  }
+
+  if (!config.resendApiKey || !config.otpFromEmail) {
+    return res.status(503).json({
+      error: 'Resend email delivery is not configured. Ensure RESEND_API_KEY and OTP_FROM_EMAIL are set.',
     });
   }
 
@@ -165,7 +164,7 @@ adminAuthRouter.post('/request-otp', async (req, res) => {
     });
   }
 
-  // Authorized admin email rate-limiting & resend cooldown
+  // Authorized admin email rate-limiting & DB-backed resend cooldown
   const ipRate = checkRateLimit(`admin-otp-ip:${meta.ipAddress}`, 10, 15 * 60 * 1000);
   if (!ipRate.allowed) {
     return res.status(429).json({
@@ -180,16 +179,6 @@ adminAuthRouter.post('/request-otp', async (req, res) => {
     });
   }
 
-  const lastSent = lastAdminOtpSentAt.get(email) || 0;
-  const elapsedSec = Math.floor((Date.now() - lastSent) / 1000);
-  if (lastSent > 0 && elapsedSec < config.otpResendCooldownSeconds) {
-    const waitSec = config.otpResendCooldownSeconds - elapsedSec;
-    return res.status(429).json({
-      error: `Please wait ${waitSec}s before requesting another OTP.`,
-      retryAfterSeconds: waitSec,
-    });
-  }
-
   const adminRecord = await ensureAuthorizedAdminRecords(email);
   if (!adminRecord || !adminRecord.is_active) {
     return res.status(403).json({
@@ -197,43 +186,72 @@ adminAuthRouter.post('/request-otp', async (req, res) => {
     });
   }
 
-  const authClient = createSupabaseAuthClient();
+  const supabase = getSupabaseAdmin();
 
-  // Send OTP through Supabase Auth (configured with Resend SMTP -> From: OTP_FROM_EMAIL)
-  let { error: otpError } = await authClient.auth.signInWithOtp({
-    email,
-    options: {
-      shouldCreateUser: false,
-    },
-  });
+  const { data: latestOtp } = await supabase
+    .from('otp_verifications')
+    .select('resend_available_at')
+    .eq('purpose', 'ADMIN_LOGIN')
+    .eq('email', email)
+    .is('verified_at', null)
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
 
-  // If the authorized admin user has not yet been provisioned in auth.users (and public signups are disabled),
-  // provision ONLY this verified ADMIN_EMAIL server-side via Service Role and re-send OTP.
-  if (
-    otpError &&
-    /signups not allowed|user not found|not found/i.test(otpError.message)
-  ) {
-    const supabaseAdmin = getSupabaseAdmin();
-    const { error: createErr } = await supabaseAdmin.auth.admin.createUser({
-      email,
-      email_confirm: true,
-      user_metadata: { role: 'SUPER_ADMIN' },
+  if (latestOtp && new Date(latestOtp.resend_available_at).getTime() > Date.now()) {
+    const waitSec = Math.ceil((new Date(latestOtp.resend_available_at).getTime() - Date.now()) / 1000);
+    return res.status(429).json({
+      error: `Please wait ${waitSec}s before requesting another OTP.`,
+      retryAfterSeconds: waitSec,
     });
-    if (createErr && !/already been registered|already exists/i.test(createErr.message)) {
-      return res.status(503).json({
-        error: `Unable to provision administrator account in Supabase Auth: ${createErr.message}`,
-      });
-    }
-    const retry = await authClient.auth.signInWithOtp({
-      email,
-      options: {
-        shouldCreateUser: false,
-      },
-    });
-    otpError = retry.error;
   }
 
-  if (otpError) {
+  // Generate 6-digit OTP, store salted HMAC hash in otp_verifications, and deliver directly via Resend (OTP_FROM_EMAIL)
+  const otp = generateOtpCode();
+  const now = Date.now();
+  const expiresAt = new Date(now + config.otpExpirySeconds * 1000).toISOString();
+  const resendAvailableAt = new Date(now + config.otpResendCooldownSeconds * 1000).toISOString();
+
+  const { data: challengeRow, error: insertErr } = await supabase
+    .from('otp_verifications')
+    .insert({
+      purpose: 'ADMIN_LOGIN',
+      email,
+      otp_hash: hashSecretValue(`ADMIN:${email}:${otp}`),
+      max_attempts: config.otpMaxAttempts,
+      expires_at: expiresAt,
+      resend_available_at: resendAvailableAt,
+      ip_address: meta.ipAddress,
+      user_agent: meta.userAgent,
+      metadata: { provider: 'resend' },
+    })
+    .select('id')
+    .single();
+
+  if (insertErr || !challengeRow) {
+    return res.status(500).json({ error: 'Unable to initiate administrator OTP verification.' });
+  }
+
+  const tpl = EmailTemplates.adminLoginOtp({
+    otp,
+    expiryMinutes: Math.max(1, Math.round(config.otpExpirySeconds / 60)),
+  });
+
+  const mailRes = await sendResendEmail({
+    to: email,
+    subject: tpl.subject,
+    html: tpl.html,
+    templateName: 'admin_login_otp',
+    metadata: { email, challengeId: challengeRow.id },
+  });
+
+  if (!mailRes.ok) {
+    // Expire failed challenge immediately so user can retry cleanly once Resend config is fixed
+    await supabase
+      .from('otp_verifications')
+      .update({ expires_at: new Date().toISOString() })
+      .eq('id', challengeRow.id);
+
     await recordSecurityEvent({
       eventType: 'ADMIN_OTP_DELIVERY_FAILED',
       severity: 'MEDIUM',
@@ -241,15 +259,13 @@ adminAuthRouter.post('/request-otp', async (req, res) => {
       ipAddress: meta.ipAddress,
       userAgent: meta.userAgent,
       path: req.originalUrl,
-      details: { message: otpError.message },
+      details: { message: mailRes.error || 'Resend delivery failed', from: config.otpFromEmail },
     });
+
     return res.status(503).json({
-      error: `Unable to dispatch Admin OTP via Supabase Auth SMTP: ${otpError.message}`,
+      error: `Unable to send Admin OTP via Resend (${config.otpFromEmail}): ${mailRes.error || 'Delivery failed'}`,
     });
   }
-
-  lastAdminOtpSentAt.set(email, Date.now());
-  failedOtpCounters.delete(email);
 
   await recordSecurityEvent({
     eventType: 'ADMIN_OTP_SENT',
@@ -258,20 +274,20 @@ adminAuthRouter.post('/request-otp', async (req, res) => {
     ipAddress: meta.ipAddress,
     userAgent: meta.userAgent,
     path: req.originalUrl,
-    details: { provider: 'supabase_auth_resend_smtp' },
+    details: { provider: 'resend', from: config.otpFromEmail, providerId: mailRes.id || '' },
   });
 
   return res.json({
     ok: true,
     expiresInSeconds: config.otpExpirySeconds,
     resendCooldownSeconds: config.otpResendCooldownSeconds,
-    message: 'Verification OTP sent to your registered administrator email.',
+    message: `6-digit verification OTP sent to ${email} via Resend.`,
   });
 });
 
 adminAuthRouter.post('/verify-otp', async (req, res) => {
-  if (!isSupabaseAuthConfigured() || !config.adminEmail) {
-    return res.status(503).json({ error: 'Supabase Auth is not configured.' });
+  if (!isSupabaseConfigured() || !config.adminEmail) {
+    return res.status(503).json({ error: 'Database service is not configured.' });
   }
 
   const parsed = verifyOtpSchema.safeParse(req.body);
@@ -307,9 +323,31 @@ adminAuthRouter.post('/verify-otp', async (req, res) => {
     return res.status(429).json({ error: 'Too many verification attempts. Try again later.' });
   }
 
-  // Enforce per-email lockout after consecutive wrong OTPs
-  const counter = failedOtpCounters.get(email);
-  if (counter && counter.resetAt > Date.now() && counter.count >= config.otpMaxAttempts) {
+  const adminRecord = await ensureAuthorizedAdminRecords(email);
+  if (!adminRecord || !adminRecord.is_active) {
+    return res.status(403).json({ error: 'You are not allowed to access the administrator portal.' });
+  }
+
+  const supabase = getSupabaseAdmin();
+  const { data: challenge } = await supabase
+    .from('otp_verifications')
+    .select('*')
+    .eq('purpose', 'ADMIN_LOGIN')
+    .eq('email', email)
+    .is('verified_at', null)
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  if (!challenge) {
+    return res.status(400).json({ error: 'No pending OTP found. Please request a new 6-digit code.' });
+  }
+
+  if (new Date(challenge.expires_at).getTime() <= Date.now()) {
+    return res.status(400).json({ error: 'OTP expired. Please request a new verification code.' });
+  }
+
+  if (challenge.attempts >= challenge.max_attempts) {
     await recordSecurityEvent({
       eventType: 'ADMIN_OTP_LOCKOUT',
       severity: 'HIGH',
@@ -317,40 +355,22 @@ adminAuthRouter.post('/verify-otp', async (req, res) => {
       ipAddress: meta.ipAddress,
       userAgent: meta.userAgent,
       path: req.originalUrl,
-      details: { attempts: counter.count },
+      details: { attempts: challenge.attempts },
     });
     return res.status(429).json({ error: 'Maximum OTP attempts exceeded. Please request a new OTP.' });
   }
 
-  const adminRecord = await ensureAuthorizedAdminRecords(email);
-  if (!adminRecord || !adminRecord.is_active) {
-    return res.status(403).json({ error: 'You are not allowed to access the administrator portal.' });
-  }
-
-  // Verify OTP directly with Supabase Auth
-  const authClient = createSupabaseAuthClient();
-  const { data: authData, error: verifyError } = await authClient.auth.verifyOtp({
-    email,
-    token: otp,
-    type: 'email',
-  });
-
-  if (
-    verifyError ||
-    !authData.user ||
-    !authData.user.email ||
-    authData.user.email.toLowerCase() !== config.adminEmail
-  ) {
-    const prev = counter && counter.resetAt > Date.now() ? counter.count : 0;
-    const nextCount = prev + 1;
-    failedOtpCounters.set(email, {
-      count: nextCount,
-      resetAt: Date.now() + 15 * 60 * 1000,
-    });
+  const expectedHash = hashSecretValue(`ADMIN:${email}:${otp}`);
+  if (!safeTimingEqual(challenge.otp_hash, expectedHash)) {
+    const nextCount = challenge.attempts + 1;
+    await supabase
+      .from('otp_verifications')
+      .update({ attempts: nextCount })
+      .eq('id', challenge.id);
 
     const isRepeated = nextCount >= 3;
     const secEvent = await recordSecurityEvent({
-      eventType: nextCount >= config.otpMaxAttempts ? 'ADMIN_OTP_LOCKOUT' : 'ADMIN_OTP_INVALID',
+      eventType: nextCount >= challenge.max_attempts ? 'ADMIN_OTP_LOCKOUT' : 'ADMIN_OTP_INVALID',
       severity: isRepeated ? 'HIGH' : 'MEDIUM',
       attemptedEmail: email,
       ipAddress: meta.ipAddress,
@@ -358,7 +378,7 @@ adminAuthRouter.post('/verify-otp', async (req, res) => {
       path: req.originalUrl,
       details: {
         attempt: nextCount,
-        reason: verifyError?.message || 'OTP verification failed',
+        reason: 'Incorrect 6-digit OTP',
       },
     });
 
@@ -366,17 +386,18 @@ adminAuthRouter.post('/verify-otp', async (req, res) => {
       broadcastToAdmins('security:alert', secEvent);
     }
 
-    if (nextCount >= config.otpMaxAttempts) {
+    if (nextCount >= challenge.max_attempts) {
       return res.status(429).json({ error: 'Maximum OTP attempts exceeded. Please request a new OTP.' });
     }
     return res.status(401).json({ error: 'Invalid or expired OTP code.' });
   }
 
-  failedOtpCounters.delete(email);
-  lastAdminOtpSentAt.delete(email);
+  await supabase
+    .from('otp_verifications')
+    .update({ verified_at: new Date().toISOString() })
+    .eq('id', challenge.id);
 
   // Create secure DB-backed session
-  const supabase = getSupabaseAdmin();
   const rawToken = generateSessionToken();
   const tokenHash = hashSecretValue(rawToken);
   const expiresAt = new Date(Date.now() + config.adminSessionMaxAgeSeconds * 1000).toISOString();
@@ -406,7 +427,7 @@ adminAuthRouter.post('/verify-otp', async (req, res) => {
     ipAddress: meta.ipAddress,
     userAgent: meta.userAgent,
     path: req.originalUrl,
-    details: { supabaseUserId: authData.user.id },
+    details: { challengeId: challenge.id, provider: 'resend' },
   });
 
   setAuthCookie(req, res, ADMIN_COOKIE_NAME, rawToken, config.adminSessionMaxAgeSeconds);

@@ -69,6 +69,19 @@ export const EmailTemplates = {
     };
   },
 
+  adminLoginOtp(params: { otp: string; expiryMinutes: number }) {
+    return {
+      subject: 'Admin Portal – Login Verification',
+      html: wrapEmailLayout(
+        'Administrator Login Verification',
+        'ADMIN OTP · RESEND',
+        `<p>Use the one-time passcode below to sign in to your Administrator Control Plane:</p>
+         <div style="margin:20px 0;padding:16px;text-align:center;background:#050810;border:1px solid #3fd68a;border-radius:10px;font-size:32px;letter-spacing:8px;font-weight:700;font-family:monospace;color:#3fd68a;">${escapeHtml(params.otp)}</div>
+         <p style="color:#8192b5;">This code expires in ${params.expiryMinutes} minutes and can only be used once. If you did not request this sign-in, review your Security &amp; Logs dashboard immediately.</p>`
+      ),
+    };
+  },
+
   visitorOtp(params: { fullName: string; otp: string; expiryMinutes: number }) {
     return {
       subject: `${params.otp} is your verification code — ${config.defaultSiteName}`,
@@ -271,7 +284,26 @@ export async function sendSecurityAlertEmail(params: {
   });
 }
 
-// Visitor OTP & Operational Notification Flow -> uses OTP_FROM_EMAIL (admin@<custom_domain>)
+// AI Assistant Visitor OTP Flow -> uses USER_VERIFY_EMAIL (verify@<custom_domain>)
+export async function sendVisitorOtpEmail(params: {
+  to: string;
+  subject: string;
+  html: string;
+  templateName: string;
+  metadata?: Record<string, unknown>;
+}): Promise<{ ok: boolean; id?: string; error?: string }> {
+  return deliverViaResend({
+    from: config.userVerifyEmail,
+    missingFromError: 'USER_VERIFY_EMAIL is not configured.',
+    to: params.to,
+    subject: params.subject,
+    html: params.html,
+    templateName: params.templateName,
+    metadata: params.metadata,
+  });
+}
+
+// Admin OTP & Admin Operational Notification Flow -> uses OTP_FROM_EMAIL (admin@<custom_domain>)
 export async function sendResendEmail(params: {
   to: string | string[];
   subject: string;

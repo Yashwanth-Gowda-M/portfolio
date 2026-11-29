@@ -30,6 +30,12 @@ export const config = {
   adminEmail: (process.env.ADMIN_EMAIL || '').trim().toLowerCase(),
   resendApiKey: (process.env.RESEND_API_KEY || '').trim(),
   otpFromEmail: (process.env.OTP_FROM_EMAIL || '').trim(),
+  userVerifyEmail: (
+    process.env.USER_VERIFY_EMAIL ||
+    process.env.USER_VERIFY_MAIL ||
+    process.env.USER_VERFY_MAIL ||
+    ''
+  ).trim(),
   securityFromEmail: (process.env.SECURITY_FROM_EMAIL || '').trim(),
   geminiApiKey: (process.env.GEMINI_API_KEY || '').trim(),
 
@@ -77,6 +83,7 @@ const REQUIRED_ENV_GROUPS: Array<{ label: string; keys: string[] }> = [
   { label: 'ADMIN_EMAIL', keys: ['ADMIN_EMAIL'] },
   { label: 'RESEND_API_KEY', keys: ['RESEND_API_KEY'] },
   { label: 'OTP_FROM_EMAIL', keys: ['OTP_FROM_EMAIL'] },
+  { label: 'USER_VERIFY_EMAIL', keys: ['USER_VERIFY_EMAIL', 'USER_VERIFY_MAIL', 'USER_VERFY_MAIL'] },
   { label: 'SECURITY_FROM_EMAIL', keys: ['SECURITY_FROM_EMAIL'] },
   { label: 'GEMINI_API_KEY', keys: ['GEMINI_API_KEY'] },
 ];
@@ -117,6 +124,9 @@ export function validateRequiredEnv(): EnvValidationResult {
   if (config.otpFromEmail && !isValidEmailAddress(config.otpFromEmail)) {
     invalid.push('OTP_FROM_EMAIL (must be a valid sender email address)');
   }
+  if (config.userVerifyEmail && !isValidEmailAddress(config.userVerifyEmail)) {
+    invalid.push('USER_VERIFY_EMAIL (must be a valid sender email address)');
+  }
   if (config.securityFromEmail && !isValidEmailAddress(config.securityFromEmail)) {
     invalid.push('SECURITY_FROM_EMAIL (must be a valid sender email address)');
   }
@@ -146,8 +156,11 @@ export function getIntegrationStatus() {
     supabaseConfigured: Boolean(config.supabaseUrl && config.supabaseServiceRoleKey),
     supabaseAuthConfigured: Boolean(config.supabaseUrl && config.supabaseAnonKey && config.supabaseServiceRoleKey),
     supabaseRealtimeConfigured: Boolean(config.supabaseUrl && config.supabaseAnonKey),
-    resendConfigured: Boolean(config.resendApiKey && config.otpFromEmail && config.securityFromEmail),
+    resendConfigured: Boolean(
+      config.resendApiKey && config.otpFromEmail && config.userVerifyEmail && config.securityFromEmail
+    ),
     otpEmailConfigured: Boolean(config.otpFromEmail),
+    userVerifyEmailConfigured: Boolean(config.userVerifyEmail),
     securityEmailConfigured: Boolean(config.resendApiKey && config.securityFromEmail),
     geminiConfigured: Boolean(config.geminiApiKey),
     adminConfigured: Boolean(config.adminEmail),

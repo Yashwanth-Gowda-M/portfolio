@@ -14,7 +14,7 @@ import {
   safeTimingEqual,
   setAuthCookie,
 } from '../security.js';
-import { EmailTemplates, sendResendEmail } from '../email.js';
+import { EmailTemplates, sendResendEmail, sendVisitorOtpEmail } from '../email.js';
 import { generateGroundedResponse } from '../ai.js';
 import { processDueEscalations, triggerOutOfKbEscalation } from '../escalation.js';
 import { broadcastToAdmins, broadcastToVisitorSession } from '../realtime.js';
@@ -123,7 +123,7 @@ visitorChatRouter.post('/auth/request-otp', async (req, res) => {
     expiryMinutes: Math.max(1, Math.round(config.otpExpirySeconds / 60)),
   });
 
-  const emailRes = await sendResendEmail({
+  const emailRes = await sendVisitorOtpEmail({
     to: email,
     subject: tpl.subject,
     html: tpl.html,

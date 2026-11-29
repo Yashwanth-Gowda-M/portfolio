@@ -19,7 +19,7 @@
 
 1. **Test 1 – Authorized Administrator (`ADMIN_EMAIL`)**:
    - Submit `ADMIN_EMAIL` on `/AdminLogin`.
-   - Expected: 6-digit OTP arrives at `ADMIN_EMAIL` from `admin@<custom_domain>` (`OTP_FROM_EMAIL`) via Supabase Auth Resend SMTP with subject `Admin Portal – Login Verification`; entering the OTP creates a verified admin session and opens `/admin`.
+   - Expected: 6-digit OTP arrives at `ADMIN_EMAIL` from `OTP_FROM_EMAIL` (`admin@<custom_domain>`) directly via Resend with subject `Admin Portal – Login Verification`; entering the 6-digit code creates a verified DB-backed admin session and opens `/admin`.
 2. **Test 2 – Unauthorized Visitor**:
    - Submit any other email on `/AdminLogin`.
    - Expected: Immediate HTTP `403` with exact message `"You are not allowed to access the administrator portal."`, zero OTP sent to that address, zero account/session created, `UNAUTHORIZED_ADMIN_LOGIN` (`HIGH`) row recorded in `security_events`, and Resend delivers `Security Alert – Unauthorized Admin Portal Access` from `security@<custom_domain>` (`SECURITY_FROM_EMAIL`) to `ADMIN_EMAIL`.
