@@ -9,6 +9,7 @@ import {
   processDueEscalations,
 } from '../escalation.js';
 import { broadcastToAdmins, broadcastToVisitorSession } from '../realtime.js';
+import { invalidateAiContextCache } from '../ai.js';
 
 export const adminOpsRouter = Router();
 adminOpsRouter.use(requireAdminAuth);
@@ -275,6 +276,7 @@ adminOpsRouter.post('/unanswered/:id/add-to-kb', async (req, res) => {
     })
     .eq('id', id);
 
+  invalidateAiContextCache();
   res.json({ ok: true, kbEntry: kbRow });
 });
 
@@ -349,6 +351,7 @@ adminOpsRouter.post('/kb', async (req, res) => {
       is_active: data.is_active,
       changed_by: req.admin!.email,
     });
+    invalidateAiContextCache();
     return res.json({ ok: true, entry: data });
   }
 
@@ -369,6 +372,7 @@ adminOpsRouter.post('/kb', async (req, res) => {
     changed_by: req.admin!.email,
   });
 
+  invalidateAiContextCache();
   res.json({ ok: true, entry: data });
 });
 
@@ -397,6 +401,7 @@ adminOpsRouter.patch('/kb/:id/toggle', async (req, res) => {
     changed_by: req.admin!.email,
   });
 
+  invalidateAiContextCache();
   res.json({ ok: true, entry: data });
 });
 
@@ -418,6 +423,7 @@ adminOpsRouter.delete('/kb/:id', async (req, res) => {
   const { error } = await supabase.from('ai_knowledge_base').delete().eq('id', req.params.id);
   if (error) return res.status(500).json({ error: error.message });
 
+  invalidateAiContextCache();
   res.json({ ok: true });
 });
 
@@ -448,6 +454,7 @@ adminOpsRouter.post('/kb/instructions', async (req, res) => {
     .single();
 
   if (error) return res.status(500).json({ error: error.message });
+  invalidateAiContextCache();
   res.json({ ok: true, instructions: data });
 });
 

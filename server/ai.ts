@@ -1,4 +1,4 @@
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { config } from './config.js';
 import { getSupabaseAdmin } from './supabase.js';
 
@@ -7,6 +7,59 @@ export interface GroundedAiResult {
   answer: string;
   matchedEntryIds: string[];
   reason: string;
+}
+
+export interface AiContextSnapshot {
+  activeEntries: Array<{
+    id: string;
+    category: string;
+    title: string;
+    content: string;
+    keywords?: string[] | null;
+  }>;
+  customInstructions: string;
+}
+
+const AI_CONTEXT_CACHE_TTL_MS = 30_000;
+let cachedAiContext: { data: AiContextSnapshot; expiresAt: number } | null = null;
+
+export function invalidateAiContextCache() {
+  cachedAiContext = null;
+}
+
+export async function loadAiContext(): Promise<AiContextSnapshot> {
+  if (cachedAiContext && Date.now() < cachedAiContext.expiresAt) {
+    return cachedAiContext.data;
+  }
+
+  const supabase = getSupabaseAdmin();
+  const [{ data: kbEntries, error: kbError }, { data: instrRow }] = await Promise.all([
+    supabase
+      .from('ai_knowledge_base')
+      .select('id, category, title, content, keywords')
+      .eq('is_active', true)
+      .order('sort_order', { ascending: true }),
+    supabase
+      .from('ai_instructions')
+      .select('system_instructions')
+      .eq('instruction_key', 'default')
+      .eq('is_active', true)
+      .maybeSingle(),
+  ]);
+
+  if (kbError) {
+    throw new Error(`Failed to load knowledge base: ${kbError.message}`);
+  }
+
+  const snapshot: AiContextSnapshot = {
+    activeEntries: kbEntries || [],
+    customInstructions: instrRow?.system_instructions?.trim() || '',
+  };
+  cachedAiContext = {
+    data: snapshot,
+    expiresAt: Date.now() + AI_CONTEXT_CACHE_TTL_MS,
+  };
+  return snapshot;
 }
 
 let aiClient: GoogleGenAI | null = null;
@@ -89,7 +142,9 @@ export function parseGeminiError(err: unknown): ParsedGeminiError {
     lower.includes('econnreset') ||
     lower.includes('etimedout') ||
     lower.includes('fetch failed') ||
-    lower.includes('network');
+    lower.includes('network') ||
+    lower.includes('timed out') ||
+    lower.includes('timeout');
 
   if (isAuthError && !lower.includes('model')) {
     return {
@@ -140,8 +195,28 @@ export interface GenerateModelInvoker {
       systemInstruction: string;
       responseMimeType: string;
       responseSchema: unknown;
+      thinkingConfig: { thinkingLevel: ThinkingLevel };
     };
   }): Promise<{ text?: string }>;
+}
+
+function withAttemptTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
+  if (!timeoutMs || timeoutMs <= 0) return promise;
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`AI model request timed out after ${timeoutMs}ms`));
+    }, timeoutMs);
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
 }
 
 export async function generateGroundedContentWithFallback(params: {
@@ -151,25 +226,31 @@ export async function generateGroundedContentWithFallback(params: {
   systemInstruction: string;
   responseSchema: unknown;
   baseDelayMs?: number;
+  attemptTimeoutMs?: number;
 }): Promise<string> {
-  const baseDelayMs = params.baseDelayMs ?? 600;
+  const baseDelayMs = params.baseDelayMs ?? 250;
+  const attemptTimeoutMs = params.attemptTimeoutMs ?? 5500;
   let lastParsed: ParsedGeminiError | null = null;
 
   for (let mIdx = 0; mIdx < params.models.length; mIdx++) {
     const model = params.models[mIdx];
-    const maxAttempts = 2;
+    const maxAttempts = mIdx === 0 ? 1 : 2;
 
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
-        const response = await params.invokeModel({
-          model,
-          contents: params.contents,
-          config: {
-            systemInstruction: params.systemInstruction,
-            responseMimeType: 'application/json',
-            responseSchema: params.responseSchema,
-          },
-        });
+        const response = await withAttemptTimeout(
+          params.invokeModel({
+            model,
+            contents: params.contents,
+            config: {
+              systemInstruction: params.systemInstruction,
+              responseMimeType: 'application/json',
+              responseSchema: params.responseSchema,
+              thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+            },
+          }),
+          attemptTimeoutMs
+        );
         return (response.text || '').trim();
       } catch (err) {
         const parsed = parseGeminiError(err);
@@ -180,7 +261,7 @@ export async function generateGroundedContentWithFallback(params: {
         }
 
         if (attempt < maxAttempts && baseDelayMs > 0) {
-          const jitter = Math.floor(Math.random() * 200);
+          const jitter = Math.floor(Math.random() * 120);
           await sleep(baseDelayMs * attempt + jitter);
         }
       }
@@ -196,28 +277,9 @@ export async function generateGroundedContentWithFallback(params: {
 export async function generateGroundedResponse(params: {
   question: string;
   history: Array<{ sender_type: string; content: string }>;
+  context?: AiContextSnapshot;
 }): Promise<GroundedAiResult> {
-  const supabase = getSupabaseAdmin();
-
-  const [{ data: kbEntries, error: kbError }, { data: instrRow }] = await Promise.all([
-    supabase
-      .from('ai_knowledge_base')
-      .select('id, category, title, content, keywords')
-      .eq('is_active', true)
-      .order('sort_order', { ascending: true }),
-    supabase
-      .from('ai_instructions')
-      .select('system_instructions')
-      .eq('instruction_key', 'default')
-      .eq('is_active', true)
-      .maybeSingle(),
-  ]);
-
-  if (kbError) {
-    throw new Error(`Failed to load knowledge base: ${kbError.message}`);
-  }
-
-  const activeEntries = kbEntries || [];
+  const { activeEntries, customInstructions } = params.context ?? (await loadAiContext());
   if (activeEntries.length === 0) {
     return {
       inKnowledgeBase: false,
@@ -236,10 +298,8 @@ export async function generateGroundedResponse(params: {
     )
     .join('\n\n---\n\n');
 
-  const customInstructions = instrRow?.system_instructions?.trim() || '';
-
   const recentHistory = params.history
-    .slice(-8)
+    .slice(-6)
     .map((m) => `${m.sender_type}: ${m.content}`)
     .join('\n');
 

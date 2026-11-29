@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Type } from '@google/genai';
+import { ThinkingLevel, Type } from '@google/genai';
 import { AiServiceError, generateGroundedContentWithFallback, parseGeminiError } from '../server/ai.js';
 
 const RAW_503_ERROR =
@@ -15,11 +15,14 @@ test('parseGeminiError unwraps raw 503 JSON error into friendly retryable messag
   assert.match(parsed.userMessage, /high demand/i);
 });
 
-test('generateGroundedContentWithFallback retries and falls back from overloaded primary model to gemini-3.1-flash-lite', async () => {
+test('generateGroundedContentWithFallback passes ThinkingLevel.LOW and quickly falls back from overloaded primary model to gemini-3.1-flash-lite', async () => {
   const attemptedModels: string[] = [];
+  let capturedThinkingLevel: ThinkingLevel | undefined;
+
   const result = await generateGroundedContentWithFallback({
-    invokeModel: async ({ model }) => {
+    invokeModel: async ({ model, config }) => {
       attemptedModels.push(model);
+      capturedThinkingLevel = config.thinkingConfig.thinkingLevel;
       if (model === 'gemini-4-hydrogen') {
         throw new Error(RAW_503_ERROR);
       }
@@ -39,9 +42,40 @@ test('generateGroundedContentWithFallback retries and falls back from overloaded
     baseDelayMs: 0,
   });
 
-  assert.deepEqual(attemptedModels, ['gemini-4-hydrogen', 'gemini-4-hydrogen', 'gemini-3.1-flash-lite']);
+  assert.equal(capturedThinkingLevel, ThinkingLevel.LOW);
+  assert.deepEqual(attemptedModels, ['gemini-4-hydrogen', 'gemini-3.1-flash-lite']);
   const parsed = JSON.parse(result);
   assert.equal(parsed.inKnowledgeBase, true);
+});
+
+test('generateGroundedContentWithFallback fails over quickly when primary model times out', async () => {
+  const attemptedModels: string[] = [];
+  const result = await generateGroundedContentWithFallback({
+    invokeModel: async ({ model }) => {
+      attemptedModels.push(model);
+      if (model === 'gemini-4-hydrogen') {
+        await new Promise((resolve) => setTimeout(resolve, 80));
+        return { text: '{}' };
+      }
+      return {
+        text: JSON.stringify({
+          inKnowledgeBase: true,
+          answer: 'Fast fallback reply.',
+          matchedEntryIds: ['kb-2'],
+          reason: 'Fallback responded rapidly',
+        }),
+      };
+    },
+    models: ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'],
+    contents: 'Certifications?',
+    systemInstruction: 'Strict KB',
+    responseSchema: { type: Type.OBJECT, properties: { answer: { type: Type.STRING } } },
+    baseDelayMs: 0,
+    attemptTimeoutMs: 25,
+  });
+
+  assert.deepEqual(attemptedModels, ['gemini-4-hydrogen', 'gemini-3.1-flash-lite']);
+  assert.equal(JSON.parse(result).answer, 'Fast fallback reply.');
 });
 
 test('generateGroundedContentWithFallback surfaces clean AiServiceError if all models return 503', async () => {

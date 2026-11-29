@@ -25,6 +25,7 @@ export interface AuthenticatedVisitor {
   status: 'AI_ACTIVE' | 'WAITING_FOR_ADMIN' | 'ADMIN_TAKEOVER' | 'CLOSED';
   escalationStatus: string;
   escalationDeadlineAt: string | null;
+  unreadAdminCount: number;
 }
 
 declare global {
@@ -296,6 +297,7 @@ export async function verifyVisitorToken(rawToken: string): Promise<Authenticate
     status: vs.status,
     escalationStatus: vs.escalation_status,
     escalationDeadlineAt: vs.escalation_deadline_at,
+    unreadAdminCount: vs.unread_admin_count || 0,
   };
 }
 

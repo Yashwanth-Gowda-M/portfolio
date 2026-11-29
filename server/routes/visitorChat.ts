@@ -15,7 +15,7 @@ import {
   setAuthCookie,
 } from '../security.js';
 import { EmailTemplates, sendResendEmail, sendVisitorOtpEmail } from '../email.js';
-import { AiServiceError, generateGroundedResponse, parseGeminiError } from '../ai.js';
+import { AiServiceError, generateGroundedResponse, loadAiContext, parseGeminiError } from '../ai.js';
 import { processDueEscalations, triggerOutOfKbEscalation } from '../escalation.js';
 import { broadcastToAdmins, broadcastToVisitorSession } from '../realtime.js';
 
@@ -350,24 +350,27 @@ visitorChatRouter.post('/chat/message', requireVisitorAuth, async (req, res) => 
     return res.status(400).json({ error: 'Message cannot be empty.' });
   }
 
-  // Sweep due timeouts before evaluating current state
-  await processDueEscalations();
-
   const visitor = req.visitor!;
   const supabase = getSupabaseAdmin();
 
-  // Re-read authoritative session status inside handler
-  const { data: latestSession } = await supabase
-    .from('visitor_sessions')
-    .select('*')
-    .eq('id', visitor.sessionId)
-    .single();
-
-  if (!latestSession) {
-    return res.status(404).json({ error: 'Session not found.' });
+  let currentStatus = visitor.status;
+  // Only sweep due escalations synchronously when this session is currently waiting on admin
+  if (currentStatus === 'WAITING_FOR_ADMIN') {
+    const resolvedCount = await processDueEscalations();
+    if (resolvedCount > 0) {
+      const { data: refreshed } = await supabase
+        .from('visitor_sessions')
+        .select('status')
+        .eq('id', visitor.sessionId)
+        .maybeSingle();
+      if (!refreshed) {
+        return res.status(404).json({ error: 'Session not found.' });
+      }
+      currentStatus = refreshed.status;
+    }
   }
 
-  if (latestSession.status === 'CLOSED') {
+  if (currentStatus === 'CLOSED') {
     return res.status(409).json({ error: 'This chat session has been closed.' });
   }
 
@@ -377,38 +380,50 @@ visitorChatRouter.post('/chat/message', requireVisitorAuth, async (req, res) => 
   }
 
   const question = parsed.data.message;
+  const shouldQueryAi = currentStatus === 'AI_ACTIVE';
 
-  const { data: visitorMsg, error: vMsgErr } = await supabase
-    .from('chat_messages')
-    .insert({
-      session_id: visitor.sessionId,
-      sender_type: 'VISITOR',
-      sender_name: latestSession.full_name,
-      content: question,
-    })
-    .select()
-    .single();
+  const [vMsgRes, _sessUpd, historyRes, aiContext] = await Promise.all([
+    supabase
+      .from('chat_messages')
+      .insert({
+        session_id: visitor.sessionId,
+        sender_type: 'VISITOR',
+        sender_name: visitor.fullName,
+        content: question,
+      })
+      .select()
+      .single(),
+    supabase
+      .from('visitor_sessions')
+      .update({
+        last_message_at: new Date().toISOString(),
+        unread_admin_count: (visitor.unreadAdminCount || 0) + 1,
+      })
+      .eq('id', visitor.sessionId),
+    shouldQueryAi
+      ? supabase
+          .from('chat_messages')
+          .select('sender_type, content')
+          .eq('session_id', visitor.sessionId)
+          .order('created_at', { ascending: false })
+          .limit(6)
+      : Promise.resolve({ data: [] as Array<{ sender_type: string; content: string }> }),
+    shouldQueryAi ? loadAiContext() : Promise.resolve(undefined),
+  ]);
 
-  if (vMsgErr || !visitorMsg) {
+  const visitorMsg = vMsgRes.data;
+  if (vMsgRes.error || !visitorMsg) {
     return res.status(500).json({ error: 'Failed to store visitor message.' });
   }
-
-  await supabase
-    .from('visitor_sessions')
-    .update({
-      last_message_at: new Date().toISOString(),
-      unread_admin_count: (latestSession.unread_admin_count || 0) + 1,
-    })
-    .eq('id', visitor.sessionId);
 
   broadcastToVisitorSession(visitor.sessionId, 'chat:message', visitorMsg);
   broadcastToAdmins('chat:message', { sessionId: visitor.sessionId, message: visitorMsg });
 
   // When human takeover or waiting for admin is active, AI stays silent
-  if (latestSession.status === 'ADMIN_TAKEOVER' || latestSession.status === 'WAITING_FOR_ADMIN') {
+  if (!shouldQueryAi) {
     return res.json({
       ok: true,
-      sessionStatus: latestSession.status,
+      sessionStatus: currentStatus,
       visitorMessage: visitorMsg,
       replyMessage: null,
     });
@@ -416,15 +431,11 @@ visitorChatRouter.post('/chat/message', requireVisitorAuth, async (req, res) => 
 
   // AI_ACTIVE -> Strictly grounded Gemini response from active Knowledge Base
   try {
-    const { data: historyRows } = await supabase
-      .from('chat_messages')
-      .select('sender_type, content')
-      .eq('session_id', visitor.sessionId)
-      .order('created_at', { ascending: true });
-
+    const orderedHistory = [...(historyRes.data || [])].reverse();
     const aiResult = await generateGroundedResponse({
       question,
-      history: historyRows || [],
+      history: orderedHistory,
+      context: aiContext,
     });
 
     if (aiResult.inKnowledgeBase) {
@@ -456,9 +467,9 @@ visitorChatRouter.post('/chat/message', requireVisitorAuth, async (req, res) => 
       sessionId: visitor.sessionId,
       visitorMessageId: visitorMsg.id,
       question,
-      visitorName: latestSession.full_name,
-      visitorEmail: latestSession.email,
-      visitorCategory: latestSession.visitor_category,
+      visitorName: visitor.fullName,
+      visitorEmail: visitor.email,
+      visitorCategory: visitor.visitorCategory,
       origin: getRequestOrigin(req),
     });
 
