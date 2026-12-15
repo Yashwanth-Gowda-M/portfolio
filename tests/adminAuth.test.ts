@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { EmailTemplates } from '../server/email.js';
+import { createApp } from '../server/app.js';
 
 test('adminAuth sends 6-digit OTP via Resend OTP_FROM_EMAIL and never uses Supabase signInWithOtp magic links', () => {
   const adminAuthSource = fs.readFileSync(
@@ -24,16 +25,27 @@ test('adminLoginOtp template renders 6-digit numeric OTP without Supabase sign-i
   assert.equal(/supabase|your sign-in link/i.test(tpl.html), false, 'Email must not reference Supabase sign-in links');
 });
 
-test('visitor OTP uses separate USER_VERIFY_EMAIL sender via sendVisitorOtpEmail instead of OTP_FROM_EMAIL', () => {
-  const visitorSource = fs.readFileSync(
-    path.resolve(process.cwd(), 'server/routes/visitorChat.ts'),
-    'utf-8',
-  );
-  const emailSource = fs.readFileSync(
-    path.resolve(process.cwd(), 'server/email.ts'),
-    'utf-8',
-  );
+test('AI assistant, visitor chat, and Gemini integrations are completely removed', async () => {
+  const appSource = fs.readFileSync(path.resolve(process.cwd(), 'server/app.ts'), 'utf-8');
+  const configSource = fs.readFileSync(path.resolve(process.cwd(), 'server/config.ts'), 'utf-8');
+  const indexHtml = fs.readFileSync(path.resolve(process.cwd(), 'index.html'), 'utf-8');
+  const pkgJson = fs.readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf-8');
 
-  assert.ok(visitorSource.includes('sendVisitorOtpEmail('), 'Visitor OTP must use sendVisitorOtpEmail');
-  assert.ok(emailSource.includes('from: config.userVerifyEmail'), 'sendVisitorOtpEmail must send from USER_VERIFY_EMAIL');
+  assert.equal(appSource.includes('visitorChat'), false);
+  assert.equal(configSource.includes('GEMINI_API_KEY'), false);
+  assert.equal(indexHtml.includes('openChat'), false);
+  assert.equal(indexHtml.includes('id="fab"'), false);
+  assert.equal(indexHtml.includes('id="cw"'), false);
+  assert.equal(pkgJson.includes('@google/genai'), false);
+
+  const app = createApp();
+  const server = app.listen(0);
+  const addr = server.address();
+  assert.ok(addr && typeof addr !== 'string');
+  try {
+    const res = await fetch(`http://127.0.0.1:${addr.port}/api/visitor/session`);
+    assert.equal(res.status, 404);
+  } finally {
+    server.close();
+  }
 });

@@ -4,7 +4,6 @@ import { config } from './config.js';
 import { getSupabaseAdmin, isSupabaseConfigured } from './supabase.js';
 
 export const ADMIN_COOKIE_NAME = 'admin_session';
-export const VISITOR_COOKIE_NAME = 'visitor_session';
 
 export interface AuthenticatedAdmin {
   sessionId: string;
@@ -14,25 +13,10 @@ export interface AuthenticatedAdmin {
   role: string;
 }
 
-export interface AuthenticatedVisitor {
-  sessionId: string;
-  fullName: string;
-  visitorCategory: string;
-  profileSource: string;
-  mobileCountryCode: string;
-  mobileNumber: string;
-  email: string;
-  status: 'AI_ACTIVE' | 'WAITING_FOR_ADMIN' | 'ADMIN_TAKEOVER' | 'CLOSED';
-  escalationStatus: string;
-  escalationDeadlineAt: string | null;
-  unreadAdminCount: number;
-}
-
 declare global {
   namespace Express {
     interface Request {
       admin?: AuthenticatedAdmin;
-      visitor?: AuthenticatedVisitor;
     }
   }
 }
@@ -202,18 +186,6 @@ export function extractAdminToken(req: Request): string | null {
   return null;
 }
 
-export function extractVisitorToken(req: Request): string | null {
-  const cookieToken = req.cookies?.[VISITOR_COOKIE_NAME];
-  if (typeof cookieToken === 'string' && cookieToken.length > 10) {
-    return cookieToken;
-  }
-  const headerToken = req.headers['x-visitor-token'];
-  if (typeof headerToken === 'string' && headerToken.length > 10) {
-    return headerToken;
-  }
-  return null;
-}
-
 export async function verifyAdminToken(rawToken: string): Promise<AuthenticatedAdmin | null> {
   if (!isSupabaseConfigured() || !rawToken) return null;
   const tokenHash = hashSecretValue(rawToken);
@@ -271,55 +243,6 @@ export async function requireAdminAuth(req: Request, res: Response, next: NextFu
   } catch (err) {
     console.error('Admin auth error:', err);
     return res.status(500).json({ error: 'Authentication verification failed.' });
-  }
-}
-
-export async function verifyVisitorToken(rawToken: string): Promise<AuthenticatedVisitor | null> {
-  if (!isSupabaseConfigured() || !rawToken) return null;
-  const tokenHash = hashSecretValue(rawToken);
-  const supabase = getSupabaseAdmin();
-  const { data: vs, error } = await supabase
-    .from('visitor_sessions')
-    .select('*')
-    .eq('session_token_hash', tokenHash)
-    .eq('is_verified', true)
-    .maybeSingle();
-
-  if (error || !vs) return null;
-  return {
-    sessionId: vs.id,
-    fullName: vs.full_name,
-    visitorCategory: vs.visitor_category,
-    profileSource: vs.profile_source,
-    mobileCountryCode: vs.mobile_country_code,
-    mobileNumber: vs.mobile_number,
-    email: vs.email,
-    status: vs.status,
-    escalationStatus: vs.escalation_status,
-    escalationDeadlineAt: vs.escalation_deadline_at,
-    unreadAdminCount: vs.unread_admin_count || 0,
-  };
-}
-
-export async function requireVisitorAuth(req: Request, res: Response, next: NextFunction) {
-  try {
-    const token = extractVisitorToken(req);
-    if (!token) {
-      return res.status(401).json({ error: 'Visitor identity verification required.' });
-    }
-    if (!isSupabaseConfigured()) {
-      return res.status(503).json({ error: 'Database service unavailable.' });
-    }
-    const visitor = await verifyVisitorToken(token);
-    if (!visitor) {
-      clearAuthCookie(req, res, VISITOR_COOKIE_NAME);
-      return res.status(401).json({ error: 'Visitor session expired or invalid. Please verify again.' });
-    }
-    req.visitor = visitor;
-    return next();
-  } catch (err) {
-    console.error('Visitor auth error:', err);
-    return res.status(500).json({ error: 'Visitor verification check failed.' });
   }
 }
 

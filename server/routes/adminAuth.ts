@@ -17,7 +17,8 @@ import {
   setAuthCookie,
 } from '../security.js';
 import { EmailTemplates, sendResendEmail, sendSecurityAlertEmail } from '../email.js';
-import { broadcastToAdmins } from '../realtime.js';
+import { decryptSecret } from '../mfaCrypto.js';
+import { normalizeBackupCode, verifyTotpToken } from '../mfaService.js';
 
 export const adminAuthRouter = Router();
 
@@ -28,6 +29,16 @@ const requestOtpSchema = z.object({
 const verifyOtpSchema = z.object({
   email: z.string().trim().email().max(254),
   otp: z.string().trim().regex(/^\d{6}$/, 'OTP must be a 6-digit code'),
+});
+
+const verifyMfaTotpSchema = z.object({
+  challengeToken: z.string().trim().min(20).max(200),
+  code: z.string().trim().regex(/^\d{6}$/, 'Authenticator code must be 6 digits'),
+});
+
+const verifyMfaBackupSchema = z.object({
+  challengeToken: z.string().trim().min(20).max(200),
+  backupCode: z.string().trim().min(6).max(32),
 });
 
 function isAuthorizedAdminEmail(email: string): boolean {
@@ -101,7 +112,7 @@ async function handleUnauthorizedAttempt(params: {
     alertError = 'Security email notification throttled for abuse protection; audit event preserved.';
   }
 
-  const secEvent = await recordSecurityEvent({
+  await recordSecurityEvent({
     eventType: params.eventType || 'UNAUTHORIZED_ADMIN_LOGIN',
     severity: 'HIGH',
     attemptedEmail: params.attemptedEmail,
@@ -115,10 +126,109 @@ async function handleUnauthorizedAttempt(params: {
     },
     notificationSent: alertSent,
   });
+}
 
-  if (secEvent) {
-    broadcastToAdmins('security:alert', secEvent);
+async function issueAdminSession(params: {
+  req: Parameters<typeof setAuthCookie>[0];
+  res: Parameters<typeof setAuthCookie>[1];
+  adminRecord: { id: string; email: string; display_name: string; role: string };
+  meta: { ipAddress: string; userAgent: string };
+  challengeId: string;
+  mfaMethod: 'none' | 'totp' | 'backup_code';
+}) {
+  const supabase = getSupabaseAdmin();
+  const rawToken = generateSessionToken();
+  const tokenHash = hashSecretValue(rawToken);
+  const expiresAt = new Date(Date.now() + config.adminSessionMaxAgeSeconds * 1000).toISOString();
+
+  const { error: sessErr } = await supabase.from('admin_sessions').insert({
+    admin_id: params.adminRecord.id,
+    email: params.adminRecord.email,
+    token_hash: tokenHash,
+    ip_address: params.meta.ipAddress,
+    user_agent: params.meta.userAgent,
+    expires_at: expiresAt,
+  });
+
+  if (sessErr) {
+    return params.res.status(500).json({ error: 'Failed to create administrator session.' });
   }
+
+  await supabase
+    .from('admin_configs')
+    .update({ last_login_at: new Date().toISOString() })
+    .eq('id', params.adminRecord.id);
+
+  await recordSecurityEvent({
+    eventType: 'ADMIN_LOGIN_SUCCESS',
+    severity: 'INFO',
+    actorEmail: params.adminRecord.email,
+    ipAddress: params.meta.ipAddress,
+    userAgent: params.meta.userAgent,
+    path: params.req.originalUrl,
+    details: {
+      challengeId: params.challengeId,
+      provider: 'resend',
+      mfa: params.mfaMethod,
+    },
+  });
+
+  setAuthCookie(params.req, params.res, ADMIN_COOKIE_NAME, rawToken, config.adminSessionMaxAgeSeconds);
+
+  return params.res.json({
+    ok: true,
+    admin: {
+      email: params.adminRecord.email,
+      displayName: params.adminRecord.display_name,
+      role: params.adminRecord.role,
+    },
+  });
+}
+
+async function loadPendingMfaChallenge(challengeToken: string, ipAddress: string) {
+  const ipRate = checkRateLimit(`admin-mfa-ip:${ipAddress}`, 15, 15 * 60 * 1000);
+  if (!ipRate.allowed) {
+    return { ok: false as const, errorStatus: 429 as const, error: 'Too many MFA verification attempts. Try again later.' };
+  }
+
+  const supabase = getSupabaseAdmin();
+  const challengeHash = hashSecretValue(`MFA_CHALLENGE:${challengeToken}`);
+  const { data: challenge } = await supabase
+    .from('otp_verifications')
+    .select('*')
+    .eq('purpose', 'ADMIN_MFA_CHALLENGE')
+    .eq('otp_hash', challengeHash)
+    .is('verified_at', null)
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  if (!challenge) {
+    return { ok: false as const, errorStatus: 400 as const, error: 'MFA session challenge not found. Please sign in again.' };
+  }
+
+  if (new Date(challenge.expires_at).getTime() <= Date.now()) {
+    return { ok: false as const, errorStatus: 400 as const, error: 'MFA challenge expired. Please request a new OTP.' };
+  }
+
+  if (challenge.attempts >= challenge.max_attempts) {
+    return { ok: false as const, errorStatus: 429 as const, error: 'Maximum MFA attempts exceeded. Please sign in again.' };
+  }
+
+  if (!isAuthorizedAdminEmail(challenge.email)) {
+    return { ok: false as const, errorStatus: 403 as const, error: 'You are not allowed to access the administrator portal.' };
+  }
+
+  const adminRecord = await ensureAuthorizedAdminRecords(challenge.email);
+  if (!adminRecord || !adminRecord.is_active) {
+    return { ok: false as const, errorStatus: 403 as const, error: 'You are not allowed to access the administrator portal.' };
+  }
+
+  if (!adminRecord.mfa_enabled || !adminRecord.mfa_secret_enc) {
+    return { ok: false as const, errorStatus: 400 as const, error: 'MFA is not enabled for this administrator account.' };
+  }
+
+  return { ok: true as const, challenge, adminRecord };
 }
 
 adminAuthRouter.post('/request-otp', async (req, res) => {
@@ -369,7 +479,7 @@ adminAuthRouter.post('/verify-otp', async (req, res) => {
       .eq('id', challenge.id);
 
     const isRepeated = nextCount >= 3;
-    const secEvent = await recordSecurityEvent({
+    await recordSecurityEvent({
       eventType: nextCount >= challenge.max_attempts ? 'ADMIN_OTP_LOCKOUT' : 'ADMIN_OTP_INVALID',
       severity: isRepeated ? 'HIGH' : 'MEDIUM',
       attemptedEmail: email,
@@ -382,10 +492,6 @@ adminAuthRouter.post('/verify-otp', async (req, res) => {
       },
     });
 
-    if (secEvent && isRepeated) {
-      broadcastToAdmins('security:alert', secEvent);
-    }
-
     if (nextCount >= challenge.max_attempts) {
       return res.status(429).json({ error: 'Maximum OTP attempts exceeded. Please request a new OTP.' });
     }
@@ -397,48 +503,184 @@ adminAuthRouter.post('/verify-otp', async (req, res) => {
     .update({ verified_at: new Date().toISOString() })
     .eq('id', challenge.id);
 
-  // Create secure DB-backed session
-  const rawToken = generateSessionToken();
-  const tokenHash = hashSecretValue(rawToken);
-  const expiresAt = new Date(Date.now() + config.adminSessionMaxAgeSeconds * 1000).toISOString();
+  // If MFA is enabled for this admin, issue a short-lived MFA challenge before creating a session
+  if (adminRecord.mfa_enabled && adminRecord.mfa_secret_enc) {
+    const challengeToken = generateSessionToken();
+    const challengeExpiresAt = new Date(Date.now() + config.mfaChallengeExpirySeconds * 1000).toISOString();
 
-  const { error: sessErr } = await supabase.from('admin_sessions').insert({
-    admin_id: adminRecord.id,
-    email,
-    token_hash: tokenHash,
-    ip_address: meta.ipAddress,
-    user_agent: meta.userAgent,
-    expires_at: expiresAt,
-  });
+    const { error: mfaChallengeErr } = await supabase.from('otp_verifications').insert({
+      purpose: 'ADMIN_MFA_CHALLENGE',
+      email,
+      otp_hash: hashSecretValue(`MFA_CHALLENGE:${challengeToken}`),
+      max_attempts: config.otpMaxAttempts,
+      expires_at: challengeExpiresAt,
+      resend_available_at: new Date().toISOString(),
+      ip_address: meta.ipAddress,
+      user_agent: meta.userAgent,
+      metadata: { adminId: adminRecord.id },
+    });
 
-  if (sessErr) {
-    return res.status(500).json({ error: 'Failed to create administrator session.' });
+    if (mfaChallengeErr) {
+      return res.status(500).json({ error: 'Unable to initiate MFA verification challenge.' });
+    }
+
+    return res.json({
+      ok: true,
+      mfaRequired: true,
+      challengeToken,
+      message: 'Enter the 6-digit code from your authenticator app.',
+    });
   }
 
-  await supabase
-    .from('admin_configs')
-    .update({ last_login_at: new Date().toISOString() })
-    .eq('id', adminRecord.id);
-
-  await recordSecurityEvent({
-    eventType: 'ADMIN_LOGIN_SUCCESS',
-    severity: 'INFO',
-    actorEmail: email,
-    ipAddress: meta.ipAddress,
-    userAgent: meta.userAgent,
-    path: req.originalUrl,
-    details: { challengeId: challenge.id, provider: 'resend' },
+  return issueAdminSession({
+    req,
+    res,
+    adminRecord,
+    meta,
+    challengeId: challenge.id,
+    mfaMethod: 'none',
   });
+});
 
-  setAuthCookie(req, res, ADMIN_COOKIE_NAME, rawToken, config.adminSessionMaxAgeSeconds);
+adminAuthRouter.post('/mfa/verify', async (req, res) => {
+  if (!isSupabaseConfigured() || !config.adminEmail) {
+    return res.status(503).json({ error: 'Database service is not configured.' });
+  }
 
-  return res.json({
-    ok: true,
-    admin: {
-      email: adminRecord.email,
-      displayName: adminRecord.display_name,
-      role: adminRecord.role,
-    },
+  const parsed = verifyMfaTotpSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'Enter a valid 6-digit authenticator code.' });
+  }
+
+  const meta = getClientMeta(req);
+  const loaded = await loadPendingMfaChallenge(parsed.data.challengeToken, meta.ipAddress);
+  if (!loaded.ok) {
+    return res.status(loaded.errorStatus).json({ error: loaded.error });
+  }
+
+  const { challenge, adminRecord } = loaded;
+  const supabase = getSupabaseAdmin();
+
+  let secret = '';
+  try {
+    secret = decryptSecret(adminRecord.mfa_secret_enc);
+  } catch {
+    return res.status(500).json({ error: 'Unable to verify MFA configuration.' });
+  }
+
+  const check = verifyTotpToken(secret, parsed.data.code, adminRecord.mfa_last_used_step);
+  if (!check.valid) {
+    const nextCount = challenge.attempts + 1;
+    await supabase
+      .from('otp_verifications')
+      .update({ attempts: nextCount })
+      .eq('id', challenge.id);
+
+    await recordSecurityEvent({
+      eventType: nextCount >= challenge.max_attempts ? 'ADMIN_MFA_LOCKOUT' : 'ADMIN_MFA_INVALID',
+      severity: nextCount >= 3 ? 'HIGH' : 'MEDIUM',
+      attemptedEmail: adminRecord.email,
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+      path: req.originalUrl,
+      details: { attempt: nextCount, method: 'totp' },
+    });
+
+    if (nextCount >= challenge.max_attempts) {
+      return res.status(429).json({ error: 'Maximum MFA attempts exceeded. Please sign in again.' });
+    }
+    return res.status(401).json({ error: 'Invalid or already-used authenticator code.' });
+  }
+
+  await Promise.all([
+    supabase
+      .from('otp_verifications')
+      .update({ verified_at: new Date().toISOString() })
+      .eq('id', challenge.id),
+    supabase
+      .from('admin_configs')
+      .update({ mfa_last_used_step: check.step ?? null })
+      .eq('id', adminRecord.id),
+  ]);
+
+  return issueAdminSession({
+    req,
+    res,
+    adminRecord,
+    meta,
+    challengeId: challenge.id,
+    mfaMethod: 'totp',
+  });
+});
+
+adminAuthRouter.post('/mfa/backup-verify', async (req, res) => {
+  if (!isSupabaseConfigured() || !config.adminEmail) {
+    return res.status(503).json({ error: 'Database service is not configured.' });
+  }
+
+  const parsed = verifyMfaBackupSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'Enter a valid backup recovery code.' });
+  }
+
+  const meta = getClientMeta(req);
+  const loaded = await loadPendingMfaChallenge(parsed.data.challengeToken, meta.ipAddress);
+  if (!loaded.ok) {
+    return res.status(loaded.errorStatus).json({ error: loaded.error });
+  }
+
+  const { challenge, adminRecord } = loaded;
+  const supabase = getSupabaseAdmin();
+  const normalized = normalizeBackupCode(parsed.data.backupCode);
+  const candidateHash = hashSecretValue(normalized);
+  const existingHashes: string[] = Array.isArray(adminRecord.mfa_backup_codes_hash)
+    ? adminRecord.mfa_backup_codes_hash
+    : [];
+
+  const matchIndex = existingHashes.findIndex((h) => typeof h === 'string' && safeTimingEqual(h, candidateHash));
+  if (matchIndex === -1) {
+    const nextCount = challenge.attempts + 1;
+    await supabase
+      .from('otp_verifications')
+      .update({ attempts: nextCount })
+      .eq('id', challenge.id);
+
+    await recordSecurityEvent({
+      eventType: nextCount >= challenge.max_attempts ? 'ADMIN_MFA_LOCKOUT' : 'ADMIN_MFA_INVALID',
+      severity: nextCount >= 3 ? 'HIGH' : 'MEDIUM',
+      attemptedEmail: adminRecord.email,
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+      path: req.originalUrl,
+      details: { attempt: nextCount, method: 'backup_code' },
+    });
+
+    if (nextCount >= challenge.max_attempts) {
+      return res.status(429).json({ error: 'Maximum MFA attempts exceeded. Please sign in again.' });
+    }
+    return res.status(401).json({ error: 'Invalid or already-used backup recovery code.' });
+  }
+
+  const remainingHashes = existingHashes.filter((_, idx) => idx !== matchIndex);
+
+  await Promise.all([
+    supabase
+      .from('otp_verifications')
+      .update({ verified_at: new Date().toISOString() })
+      .eq('id', challenge.id),
+    supabase
+      .from('admin_configs')
+      .update({ mfa_backup_codes_hash: remainingHashes })
+      .eq('id', adminRecord.id),
+  ]);
+
+  return issueAdminSession({
+    req,
+    res,
+    adminRecord,
+    meta,
+    challengeId: challenge.id,
+    mfaMethod: 'backup_code',
   });
 });
 

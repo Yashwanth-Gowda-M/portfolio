@@ -2,460 +2,54 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { config, getIntegrationStatus } from '../config.js';
 import { getSupabaseAdmin } from '../supabase.js';
-import { recordSecurityEvent, requireAdminAuth, sanitizeExternalUrl } from '../security.js';
 import {
-  adminHandBackToAi,
-  adminTakeoverSession,
-  processDueEscalations,
-} from '../escalation.js';
-import { broadcastToAdmins, broadcastToVisitorSession } from '../realtime.js';
-import { invalidateAiContextCache } from '../ai.js';
+  generateSessionToken,
+  getClientMeta,
+  hashSecretValue,
+  recordSecurityEvent,
+  requireAdminAuth,
+  safeTimingEqual,
+} from '../security.js';
+import { decryptSecret, encryptSecret, isMfaEncryptionReady } from '../mfaCrypto.js';
+import {
+  generateBackupCodes,
+  generateQrCodeDataUrl,
+  generateTotpSecret,
+  normalizeBackupCode,
+  verifyTotpToken,
+} from '../mfaService.js';
 
 export const adminOpsRouter = Router();
 adminOpsRouter.use(requireAdminAuth);
 
 // Admin Dashboard Overview
 adminOpsRouter.get('/overview', async (_req, res) => {
-  await processDueEscalations();
   const supabase = getSupabaseAdmin();
 
   const [
-    visitorsRes,
-    waitingRes,
-    takeoverRes,
-    unansweredRes,
-    kbActiveRes,
     secHighRes,
     projectsRes,
+    experiencesRes,
+    certsRes,
     recentEventsRes,
   ] = await Promise.all([
-    supabase.from('visitor_sessions').select('id', { count: 'exact', head: true }),
-    supabase.from('visitor_sessions').select('id', { count: 'exact', head: true }).eq('status', 'WAITING_FOR_ADMIN'),
-    supabase.from('visitor_sessions').select('id', { count: 'exact', head: true }).eq('status', 'ADMIN_TAKEOVER'),
-    supabase.from('unanswered_questions').select('id', { count: 'exact', head: true }).in('status', ['PENDING', 'TIMED_OUT']),
-    supabase.from('ai_knowledge_base').select('id', { count: 'exact', head: true }).eq('is_active', true),
     supabase.from('security_events').select('id', { count: 'exact', head: true }).in('severity', ['HIGH', 'CRITICAL']),
     supabase.from('projects').select('id', { count: 'exact', head: true }),
+    supabase.from('work_experiences').select('id', { count: 'exact', head: true }),
+    supabase.from('certifications').select('id', { count: 'exact', head: true }),
     supabase.from('security_events').select('*').order('created_at', { ascending: false }).limit(8),
   ]);
 
   res.json({
     metrics: {
-      totalVisitors: visitorsRes.count || 0,
-      waitingForAdmin: waitingRes.count || 0,
-      activeTakeovers: takeoverRes.count || 0,
-      pendingUnanswered: unansweredRes.count || 0,
-      activeKbEntries: kbActiveRes.count || 0,
       highSecurityAlerts: secHighRes.count || 0,
       totalProjects: projectsRes.count || 0,
+      totalExperiences: experiencesRes.count || 0,
+      totalCertifications: certsRes.count || 0,
     },
     recentSecurityEvents: recentEventsRes.data || [],
     integrations: getIntegrationStatus(),
   });
-});
-
-// Visitors Management
-adminOpsRouter.get('/visitors', async (_req, res) => {
-  await processDueEscalations();
-  const supabase = getSupabaseAdmin();
-  const { data, error } = await supabase
-    .from('visitor_sessions')
-    .select('*')
-    .order('created_at', { ascending: false });
-  if (error) return res.status(500).json({ error: error.message });
-  res.json({ visitors: data || [] });
-});
-
-// Live Chats & Unanswered Questions
-adminOpsRouter.get('/chats', async (_req, res) => {
-  await processDueEscalations();
-  const supabase = getSupabaseAdmin();
-
-  const [sessionsRes, unansweredRes, messagesRes] = await Promise.all([
-    supabase.from('visitor_sessions').select('*').order('last_message_at', { ascending: false }),
-    supabase.from('unanswered_questions').select('*').order('created_at', { ascending: false }),
-    supabase.from('chat_messages').select('*').order('created_at', { ascending: false }).limit(200),
-  ]);
-
-  if (sessionsRes.error) return res.status(500).json({ error: sessionsRes.error.message });
-
-  const latestBySession = new Map<string, unknown>();
-  for (const m of messagesRes.data || []) {
-    if (!latestBySession.has(m.session_id)) {
-      latestBySession.set(m.session_id, m);
-    }
-  }
-
-  const sessions = (sessionsRes.data || []).map((s) => ({
-    ...s,
-    latestMessage: latestBySession.get(s.id) || null,
-  }));
-
-  res.json({
-    sessions,
-    unansweredQuestions: unansweredRes.data || [],
-  });
-});
-
-adminOpsRouter.get('/chats/:sessionId', async (req, res) => {
-  await processDueEscalations();
-  const supabase = getSupabaseAdmin();
-  const { sessionId } = req.params;
-
-  const [sessionRes, msgsRes, uqRes] = await Promise.all([
-    supabase.from('visitor_sessions').select('*').eq('id', sessionId).maybeSingle(),
-    supabase.from('chat_messages').select('*').eq('session_id', sessionId).order('created_at', { ascending: true }),
-    supabase.from('unanswered_questions').select('*').eq('session_id', sessionId).order('created_at', { ascending: false }),
-  ]);
-
-  if (sessionRes.error || !sessionRes.data) {
-    return res.status(404).json({ error: 'Visitor session not found.' });
-  }
-
-  // Mark unread messages as read when admin opens session
-  await supabase.from('visitor_sessions').update({ unread_admin_count: 0 }).eq('id', sessionId);
-
-  res.json({
-    session: { ...sessionRes.data, unread_admin_count: 0 },
-    messages: msgsRes.data || [],
-    unansweredQuestions: uqRes.data || [],
-  });
-});
-
-adminOpsRouter.post('/chats/:sessionId/takeover', async (req, res) => {
-  try {
-    const result = await adminTakeoverSession(req.params.sessionId, req.admin!.email);
-    if (!result) return res.status(404).json({ error: 'Session not found.' });
-    res.json({ ok: true, ...result });
-  } catch (err) {
-    res.status(500).json({ error: err instanceof Error ? err.message : 'Takeover failed' });
-  }
-});
-
-adminOpsRouter.post('/chats/:sessionId/handback', async (req, res) => {
-  try {
-    const result = await adminHandBackToAi(req.params.sessionId, req.admin!.email);
-    if (!result) return res.status(404).json({ error: 'Session not found or already closed.' });
-    res.json({ ok: true, ...result });
-  } catch (err) {
-    res.status(500).json({ error: err instanceof Error ? err.message : 'Handback failed' });
-  }
-});
-
-adminOpsRouter.post('/chats/:sessionId/close', async (req, res) => {
-  const supabase = getSupabaseAdmin();
-  const { sessionId } = req.params;
-
-  await supabase
-    .from('escalation_jobs')
-    .update({ status: 'CANCELLED', outcome: 'SESSION_CLOSED', processed_at: new Date().toISOString() })
-    .eq('session_id', sessionId)
-    .eq('status', 'PENDING');
-
-  const { data: session, error } = await supabase
-    .from('visitor_sessions')
-    .update({ status: 'CLOSED', escalation_deadline_at: null })
-    .eq('id', sessionId)
-    .select()
-    .single();
-
-  if (error || !session) return res.status(404).json({ error: 'Session not found.' });
-
-  const { data: sysMsg } = await supabase
-    .from('chat_messages')
-    .insert({
-      session_id: sessionId,
-      sender_type: 'SYSTEM',
-      sender_name: 'System',
-      content: 'This conversation has been closed by the administrator.',
-      metadata: { type: 'SESSION_CLOSED' },
-    })
-    .select()
-    .single();
-
-  if (sysMsg) broadcastToVisitorSession(sessionId, 'chat:message', sysMsg);
-  broadcastToVisitorSession(sessionId, 'session:status', { status: 'CLOSED' });
-  broadcastToAdmins('session:updated', { session, message: sysMsg });
-
-  res.json({ ok: true, session, message: sysMsg });
-});
-
-const adminMsgSchema = z.object({
-  message: z.string().trim().min(1).max(3000),
-});
-
-adminOpsRouter.post('/chats/:sessionId/message', async (req, res) => {
-  const parsed = adminMsgSchema.safeParse(req.body);
-  if (!parsed.success) return res.status(400).json({ error: 'Message cannot be empty.' });
-
-  const supabase = getSupabaseAdmin();
-  const { sessionId } = req.params;
-
-  const { data: session } = await supabase.from('visitor_sessions').select('*').eq('id', sessionId).maybeSingle();
-  if (!session) return res.status(404).json({ error: 'Session not found.' });
-  if (session.status === 'CLOSED') return res.status(409).json({ error: 'Session is closed.' });
-
-  // Automatically engage takeover if admin replies while WAITING_FOR_ADMIN or AI_ACTIVE
-  if (session.status !== 'ADMIN_TAKEOVER') {
-    await adminTakeoverSession(sessionId, req.admin!.email);
-  }
-
-  const { data: adminMsg, error } = await supabase
-    .from('chat_messages')
-    .insert({
-      session_id: sessionId,
-      sender_type: 'ADMIN',
-      sender_name: req.admin!.displayName || 'Yashwanth',
-      content: parsed.data.message,
-      metadata: { adminEmail: req.admin!.email },
-    })
-    .select()
-    .single();
-
-  if (error || !adminMsg) return res.status(500).json({ error: error?.message || 'Failed to send message.' });
-
-  await supabase
-    .from('visitor_sessions')
-    .update({ last_message_at: new Date().toISOString(), unread_admin_count: 0 })
-    .eq('id', sessionId);
-
-  broadcastToVisitorSession(sessionId, 'chat:message', adminMsg);
-  broadcastToAdmins('chat:message', { sessionId, message: adminMsg });
-
-  res.json({ ok: true, message: adminMsg });
-});
-
-// Add Unanswered Question directly to Knowledge Base
-const addToKbSchema = z.object({
-  category: z.string().trim().min(1).max(100),
-  title: z.string().trim().min(1).max(300),
-  content: z.string().trim().min(1).max(5000),
-  keywords: z.array(z.string().trim()).optional().default([]),
-});
-
-adminOpsRouter.post('/unanswered/:id/add-to-kb', async (req, res) => {
-  const parsed = addToKbSchema.safeParse(req.body);
-  if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0]?.message });
-
-  const supabase = getSupabaseAdmin();
-  const { id } = req.params;
-
-  const { data: kbRow, error: kbErr } = await supabase
-    .from('ai_knowledge_base')
-    .insert({
-      category: parsed.data.category,
-      title: parsed.data.title,
-      content: parsed.data.content,
-      keywords: parsed.data.keywords,
-      is_active: true,
-      created_by: req.admin!.email,
-      updated_by: req.admin!.email,
-    })
-    .select()
-    .single();
-
-  if (kbErr || !kbRow) return res.status(500).json({ error: kbErr?.message || 'KB insert failed' });
-
-  await supabase.from('ai_knowledge_history').insert({
-    kb_id: kbRow.id,
-    action: 'CREATE',
-    category: kbRow.category,
-    title: kbRow.title,
-    content: kbRow.content,
-    is_active: true,
-    changed_by: req.admin!.email,
-  });
-
-  await supabase
-    .from('unanswered_questions')
-    .update({
-      status: 'ADDED_TO_KB',
-      resolved_kb_id: kbRow.id,
-      resolved_answer: parsed.data.content,
-      resolved_at: new Date().toISOString(),
-    })
-    .eq('id', id);
-
-  invalidateAiContextCache();
-  res.json({ ok: true, kbEntry: kbRow });
-});
-
-// Knowledge Base CRUD + History + Custom Instructions
-adminOpsRouter.get('/kb', async (req, res) => {
-  const supabase = getSupabaseAdmin();
-  const q = String(req.query.q || '').trim().toLowerCase();
-  const category = String(req.query.category || '').trim();
-
-  const [entriesRes, historyRes, instrRes] = await Promise.all([
-    supabase.from('ai_knowledge_base').select('*').order('category', { ascending: true }).order('sort_order', { ascending: true }),
-    supabase.from('ai_knowledge_history').select('*').order('created_at', { ascending: false }).limit(100),
-    supabase.from('ai_instructions').select('*').eq('instruction_key', 'default').maybeSingle(),
-  ]);
-
-  let entries = entriesRes.data || [];
-  if (category && category !== 'ALL') {
-    entries = entries.filter((e) => e.category === category);
-  }
-  if (q) {
-    entries = entries.filter(
-      (e) =>
-        e.title.toLowerCase().includes(q) ||
-        e.content.toLowerCase().includes(q) ||
-        e.category.toLowerCase().includes(q)
-    );
-  }
-
-  res.json({
-    entries,
-    history: historyRes.data || [],
-    instructions: instrRes.data || {
-      instruction_key: 'default',
-      system_instructions: '',
-      greeting_message: "Hi, I'm Yashwanth's portfolio AI assistant. How can I help you?",
-      is_active: true,
-    },
-  });
-});
-
-const kbEntrySchema = z.object({
-  id: z.string().uuid().optional(),
-  category: z.string().trim().min(1).max(100),
-  title: z.string().trim().min(1).max(300),
-  content: z.string().trim().min(1).max(8000),
-  keywords: z.array(z.string().trim()).optional().default([]),
-  is_active: z.boolean().optional().default(true),
-  sort_order: z.coerce.number().int().optional().default(0),
-});
-
-adminOpsRouter.post('/kb', async (req, res) => {
-  const parsed = kbEntrySchema.safeParse(req.body);
-  if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0]?.message });
-  const { id, ...fields } = parsed.data;
-  const supabase = getSupabaseAdmin();
-
-  if (id) {
-    const { data, error } = await supabase
-      .from('ai_knowledge_base')
-      .update({ ...fields, updated_by: req.admin!.email })
-      .eq('id', id)
-      .select()
-      .single();
-    if (error || !data) return res.status(500).json({ error: error?.message || 'Update failed' });
-
-    await supabase.from('ai_knowledge_history').insert({
-      kb_id: data.id,
-      action: 'UPDATE',
-      category: data.category,
-      title: data.title,
-      content: data.content,
-      is_active: data.is_active,
-      changed_by: req.admin!.email,
-    });
-    invalidateAiContextCache();
-    return res.json({ ok: true, entry: data });
-  }
-
-  const { data, error } = await supabase
-    .from('ai_knowledge_base')
-    .insert({ ...fields, created_by: req.admin!.email, updated_by: req.admin!.email })
-    .select()
-    .single();
-  if (error || !data) return res.status(500).json({ error: error?.message || 'Create failed' });
-
-  await supabase.from('ai_knowledge_history').insert({
-    kb_id: data.id,
-    action: 'CREATE',
-    category: data.category,
-    title: data.title,
-    content: data.content,
-    is_active: data.is_active,
-    changed_by: req.admin!.email,
-  });
-
-  invalidateAiContextCache();
-  res.json({ ok: true, entry: data });
-});
-
-adminOpsRouter.patch('/kb/:id/toggle', async (req, res) => {
-  const supabase = getSupabaseAdmin();
-  const { data: existing } = await supabase.from('ai_knowledge_base').select('*').eq('id', req.params.id).maybeSingle();
-  if (!existing) return res.status(404).json({ error: 'KB entry not found.' });
-
-  const nextState = !existing.is_active;
-  const { data, error } = await supabase
-    .from('ai_knowledge_base')
-    .update({ is_active: nextState, updated_by: req.admin!.email })
-    .eq('id', req.params.id)
-    .select()
-    .single();
-
-  if (error || !data) return res.status(500).json({ error: error?.message || 'Toggle failed' });
-
-  await supabase.from('ai_knowledge_history').insert({
-    kb_id: data.id,
-    action: 'TOGGLE',
-    category: data.category,
-    title: data.title,
-    content: data.content,
-    is_active: nextState,
-    changed_by: req.admin!.email,
-  });
-
-  invalidateAiContextCache();
-  res.json({ ok: true, entry: data });
-});
-
-adminOpsRouter.delete('/kb/:id', async (req, res) => {
-  const supabase = getSupabaseAdmin();
-  const { data: existing } = await supabase.from('ai_knowledge_base').select('*').eq('id', req.params.id).maybeSingle();
-  if (!existing) return res.status(404).json({ error: 'KB entry not found.' });
-
-  await supabase.from('ai_knowledge_history').insert({
-    kb_id: null,
-    action: 'DELETE',
-    category: existing.category,
-    title: existing.title,
-    content: existing.content,
-    is_active: false,
-    changed_by: req.admin!.email,
-  });
-
-  const { error } = await supabase.from('ai_knowledge_base').delete().eq('id', req.params.id);
-  if (error) return res.status(500).json({ error: error.message });
-
-  invalidateAiContextCache();
-  res.json({ ok: true });
-});
-
-const aiInstructionsSchema = z.object({
-  system_instructions: z.string().max(6000),
-  greeting_message: z.string().trim().min(1).max(600),
-  is_active: z.boolean().optional().default(true),
-});
-
-adminOpsRouter.post('/kb/instructions', async (req, res) => {
-  const parsed = aiInstructionsSchema.safeParse(req.body);
-  if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0]?.message });
-  const supabase = getSupabaseAdmin();
-
-  const { data, error } = await supabase
-    .from('ai_instructions')
-    .upsert(
-      {
-        instruction_key: 'default',
-        system_instructions: parsed.data.system_instructions,
-        greeting_message: parsed.data.greeting_message,
-        is_active: parsed.data.is_active,
-        updated_by: req.admin!.email,
-      },
-      { onConflict: 'instruction_key' }
-    )
-    .select()
-    .single();
-
-  if (error) return res.status(500).json({ error: error.message });
-  invalidateAiContextCache();
-  res.json({ ok: true, instructions: data });
 });
 
 // Security Events & Audit Logs
@@ -497,26 +91,67 @@ adminOpsRouter.post('/security/sessions/:id/revoke', async (req, res) => {
   res.json({ ok: true });
 });
 
-// Application Settings (Website Config, Resume Config, Admin Config)
-adminOpsRouter.get('/settings', async (_req, res) => {
+// Application Settings (Website Config, Resume Config, Admin Config, Admin MFA Status)
+adminOpsRouter.get('/settings', async (req, res) => {
   const supabase = getSupabaseAdmin();
-  const [siteRes, resumeRes, adminsRes, contactRes] = await Promise.all([
+  const [siteRes, resumeRes, adminsWithMfaRes] = await Promise.all([
     supabase.from('website_configs').select('*').order('updated_at', { ascending: false }).limit(1).maybeSingle(),
     supabase.from('resume_configs').select('*').order('updated_at', { ascending: false }).limit(1).maybeSingle(),
-    supabase.from('admin_configs').select('id, email, display_name, role, is_active, last_login_at, created_at'),
-    supabase.from('contact_info').select('whatsapp_url, instagram_url').limit(1).maybeSingle(),
+    supabase
+      .from('admin_configs')
+      .select('id, email, display_name, role, is_active, last_login_at, created_at, mfa_enabled, mfa_enrolled_at, mfa_backup_codes_hash'),
   ]);
+
+  let mfaSchemaReady = !adminsWithMfaRes.error;
+  let adminRows: Array<{
+    id: string;
+    email: string;
+    display_name: string;
+    role: string;
+    is_active: boolean;
+    last_login_at: string | null;
+    created_at: string;
+    mfa_enabled?: boolean;
+    mfa_enrolled_at?: string | null;
+    mfa_backup_codes_hash?: string[];
+  }> = adminsWithMfaRes.data || [];
+
+  if (adminsWithMfaRes.error) {
+    mfaSchemaReady = false;
+    const fallbackRes = await supabase
+      .from('admin_configs')
+      .select('id, email, display_name, role, is_active, last_login_at, created_at');
+    adminRows = fallbackRes.data || [];
+  }
+
+  const currentAdmin = adminRows.find((a) => a.id === req.admin?.adminId || a.email === req.admin?.email);
+  const safeAdmins = adminRows.map((a) => ({
+    id: a.id,
+    email: a.email,
+    display_name: a.display_name,
+    role: a.role,
+    is_active: a.is_active,
+    last_login_at: a.last_login_at,
+    created_at: a.created_at,
+    mfa_enabled: Boolean(a.mfa_enabled),
+  }));
 
   res.json({
     websiteConfig: siteRes.data || null,
     resumeConfig: resumeRes.data || null,
-    admins: adminsRes.data || [],
-    fallbackLinks: {
-      whatsappUrl: contactRes.data?.whatsapp_url || '',
-      instagramUrl: contactRes.data?.instagram_url || '',
-    },
+    admins: safeAdmins,
     integrations: getIntegrationStatus(),
     envAllowlistCount: config.adminEmail ? 1 : 0,
+    mfa: {
+      enabled: Boolean(currentAdmin?.mfa_enabled),
+      enrolledAt: currentAdmin?.mfa_enrolled_at || null,
+      backupCodesRemaining: Array.isArray(currentAdmin?.mfa_backup_codes_hash)
+        ? currentAdmin.mfa_backup_codes_hash.length
+        : 0,
+      issuer: siteRes.data?.site_title || 'Portfolio Control Plane',
+      schemaReady: mfaSchemaReady,
+      encryptionReady: isMfaEncryptionReady(),
+    },
   });
 });
 
@@ -544,12 +179,6 @@ const settingsSchema = z.object({
       achievements: z.boolean(),
     }),
   }),
-  fallbackLinks: z
-    .object({
-      whatsappUrl: z.string().trim().max(500).optional().default(''),
-      instagramUrl: z.string().trim().max(500).optional().default(''),
-    })
-    .optional(),
 });
 
 adminOpsRouter.post('/settings', async (req, res) => {
@@ -574,18 +203,318 @@ adminOpsRouter.post('/settings', async (req, res) => {
     await supabase.from('resume_configs').insert({ ...parsed.data.resumeConfig, is_active: true });
   }
 
-  if (parsed.data.fallbackLinks) {
-    const { data: existingContact } = await supabase.from('contact_info').select('id').limit(1).maybeSingle();
-    if (existingContact) {
-      await supabase
-        .from('contact_info')
-        .update({
-          whatsapp_url: sanitizeExternalUrl(parsed.data.fallbackLinks.whatsappUrl),
-          instagram_url: sanitizeExternalUrl(parsed.data.fallbackLinks.instagramUrl),
-        })
-        .eq('id', existingContact.id);
-    }
+  res.json({ ok: true });
+});
+
+// Admin MFA Enrollment & Management (Inside Admin Settings)
+const mfaEnrollStartSchema = z.object({
+  issuer: z.string().trim().max(80).optional().default(''),
+});
+
+const mfaEnrollConfirmSchema = z.object({
+  enrollToken: z.string().trim().min(20).max(200),
+  code: z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit code from your authenticator app.'),
+});
+
+const mfaTotpCodeSchema = z.object({
+  code: z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit code from your authenticator app.'),
+});
+
+const mfaDisableSchema = z.object({
+  code: z.string().trim().min(6).max(32),
+});
+
+adminOpsRouter.post('/settings/mfa/enroll/start', async (req, res) => {
+  if (!isMfaEncryptionReady()) {
+    return res.status(503).json({ error: 'Server encryption key is unavailable. Ensure SUPABASE_SERVICE_ROLE_KEY is set.' });
   }
 
-  res.json({ ok: true });
+  const parsed = mfaEnrollStartSchema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'Invalid MFA enrollment request.' });
+  }
+
+  const supabase = getSupabaseAdmin();
+  const { data: adminRecord, error: adminErr } = await supabase
+    .from('admin_configs')
+    .select('id, email, mfa_enabled')
+    .eq('id', req.admin!.adminId)
+    .maybeSingle();
+
+  if (adminErr) {
+    return res.status(503).json({
+      error: 'Database MFA columns are missing. Run supabase/migrations/005_admin_mfa.sql in Supabase SQL Editor first.',
+    });
+  }
+
+  if (!adminRecord) {
+    return res.status(404).json({ error: 'Administrator record not found.' });
+  }
+
+  if (adminRecord.mfa_enabled) {
+    return res.status(400).json({ error: 'MFA is already enabled. Disable it first to re-enroll.' });
+  }
+
+  const { data: siteCfg } = await supabase
+    .from('website_configs')
+    .select('site_title')
+    .order('updated_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  const issuer = parsed.data.issuer || siteCfg?.site_title || 'Portfolio Control Plane';
+  const secret = generateTotpSecret();
+  const secretEnc = encryptSecret(secret);
+  const enrollToken = generateSessionToken();
+  const meta = getClientMeta(req);
+
+  const { error: insertErr } = await supabase.from('otp_verifications').insert({
+    purpose: 'ADMIN_MFA_ENROLL',
+    email: adminRecord.email,
+    otp_hash: hashSecretValue(`MFA_ENROLL:${adminRecord.email}:${enrollToken}`),
+    max_attempts: config.otpMaxAttempts,
+    expires_at: new Date(Date.now() + 10 * 60 * 1000).toISOString(),
+    resend_available_at: new Date().toISOString(),
+    ip_address: meta.ipAddress,
+    user_agent: meta.userAgent,
+    metadata: { adminId: adminRecord.id, secretEnc, issuer },
+  });
+
+  if (insertErr) {
+    return res.status(503).json({
+      error: 'Unable to start MFA enrollment. Ensure supabase/migrations/005_admin_mfa.sql has been executed in Supabase.',
+    });
+  }
+
+  const qr = await generateQrCodeDataUrl(adminRecord.email, secret, issuer);
+
+  return res.json({
+    ok: true,
+    enrollToken,
+    qrCodeUrl: qr.qrCodeUrl,
+    manualSecret: secret,
+    issuer: qr.issuer,
+  });
+});
+
+adminOpsRouter.post('/settings/mfa/enroll/confirm', async (req, res) => {
+  const parsed = mfaEnrollConfirmSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid verification code.' });
+  }
+
+  const supabase = getSupabaseAdmin();
+  const enrollHash = hashSecretValue(`MFA_ENROLL:${req.admin!.email}:${parsed.data.enrollToken}`);
+  const { data: pending } = await supabase
+    .from('otp_verifications')
+    .select('*')
+    .eq('purpose', 'ADMIN_MFA_ENROLL')
+    .eq('email', req.admin!.email)
+    .eq('otp_hash', enrollHash)
+    .is('verified_at', null)
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  if (!pending) {
+    return res.status(400).json({ error: 'MFA setup session not found. Click Enable Authenticator MFA to start again.' });
+  }
+  if (new Date(pending.expires_at).getTime() <= Date.now()) {
+    return res.status(400).json({ error: 'MFA setup session expired. Please start setup again.' });
+  }
+  if (pending.attempts >= pending.max_attempts) {
+    return res.status(429).json({ error: 'Too many invalid codes. Please restart MFA setup.' });
+  }
+
+  const secretEnc = String((pending.metadata as Record<string, unknown> | null)?.secretEnc || '');
+  if (!secretEnc) {
+    return res.status(400).json({ error: 'Invalid MFA enrollment state.' });
+  }
+
+  let secret = '';
+  try {
+    secret = decryptSecret(secretEnc);
+  } catch {
+    return res.status(500).json({ error: 'Unable to decrypt pending MFA secret.' });
+  }
+
+  const check = verifyTotpToken(secret, parsed.data.code, null);
+  if (!check.valid) {
+    await supabase
+      .from('otp_verifications')
+      .update({ attempts: pending.attempts + 1 })
+      .eq('id', pending.id);
+    return res.status(400).json({ error: 'Invalid 6-digit authenticator code. Check your device clock and try again.' });
+  }
+
+  const { backupCodes, backupHashes } = generateBackupCodes(10);
+  const nowIso = new Date().toISOString();
+
+  const [{ error: updAdminErr }, { error: updPendingErr }] = await Promise.all([
+    supabase
+      .from('admin_configs')
+      .update({
+        mfa_enabled: true,
+        mfa_secret_enc: secretEnc,
+        mfa_backup_codes_hash: backupHashes,
+        mfa_last_used_step: check.step ?? null,
+        mfa_enrolled_at: nowIso,
+      })
+      .eq('id', req.admin!.adminId),
+    supabase
+      .from('otp_verifications')
+      .update({ verified_at: nowIso })
+      .eq('id', pending.id),
+  ]);
+
+  if (updAdminErr || updPendingErr) {
+    return res.status(500).json({ error: updAdminErr?.message || 'Failed to save MFA configuration.' });
+  }
+
+  const meta = getClientMeta(req);
+  await recordSecurityEvent({
+    eventType: 'ADMIN_MFA_ENABLED',
+    severity: 'MEDIUM',
+    actorEmail: req.admin!.email,
+    ipAddress: meta.ipAddress,
+    userAgent: meta.userAgent,
+    path: req.originalUrl,
+    details: { backupCodesCount: backupCodes.length },
+  });
+
+  return res.json({
+    ok: true,
+    backupCodes,
+    mfa: {
+      enabled: true,
+      enrolledAt: nowIso,
+      backupCodesRemaining: backupCodes.length,
+    },
+  });
+});
+
+adminOpsRouter.post('/settings/mfa/regenerate-backup-codes', async (req, res) => {
+  const parsed = mfaTotpCodeSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Enter your 6-digit authenticator code.' });
+  }
+
+  const supabase = getSupabaseAdmin();
+  const { data: adminRecord } = await supabase
+    .from('admin_configs')
+    .select('id, email, mfa_enabled, mfa_secret_enc, mfa_last_used_step')
+    .eq('id', req.admin!.adminId)
+    .maybeSingle();
+
+  if (!adminRecord || !adminRecord.mfa_enabled || !adminRecord.mfa_secret_enc) {
+    return res.status(400).json({ error: 'MFA is not currently enabled.' });
+  }
+
+  let secret = '';
+  try {
+    secret = decryptSecret(adminRecord.mfa_secret_enc);
+  } catch {
+    return res.status(500).json({ error: 'Unable to verify existing MFA configuration.' });
+  }
+
+  const check = verifyTotpToken(secret, parsed.data.code, adminRecord.mfa_last_used_step);
+  if (!check.valid) {
+    return res.status(401).json({ error: 'Invalid or already-used 6-digit authenticator code.' });
+  }
+
+  const { backupCodes, backupHashes } = generateBackupCodes(10);
+  const { error } = await supabase
+    .from('admin_configs')
+    .update({
+      mfa_backup_codes_hash: backupHashes,
+      mfa_last_used_step: check.step ?? null,
+    })
+    .eq('id', adminRecord.id);
+
+  if (error) {
+    return res.status(500).json({ error: error.message });
+  }
+
+  const meta = getClientMeta(req);
+  await recordSecurityEvent({
+    eventType: 'ADMIN_MFA_BACKUP_CODES_REGENERATED',
+    severity: 'MEDIUM',
+    actorEmail: req.admin!.email,
+    ipAddress: meta.ipAddress,
+    userAgent: meta.userAgent,
+    path: req.originalUrl,
+  });
+
+  return res.json({
+    ok: true,
+    backupCodes,
+    backupCodesRemaining: backupCodes.length,
+  });
+});
+
+adminOpsRouter.post('/settings/mfa/disable', async (req, res) => {
+  const parsed = mfaDisableSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'Enter your 6-digit authenticator code or a backup recovery code.' });
+  }
+
+  const supabase = getSupabaseAdmin();
+  const { data: adminRecord } = await supabase
+    .from('admin_configs')
+    .select('id, email, mfa_enabled, mfa_secret_enc, mfa_backup_codes_hash, mfa_last_used_step')
+    .eq('id', req.admin!.adminId)
+    .maybeSingle();
+
+  if (!adminRecord || !adminRecord.mfa_enabled || !adminRecord.mfa_secret_enc) {
+    return res.status(400).json({ error: 'MFA is not currently enabled.' });
+  }
+
+  const rawCode = parsed.data.code.trim();
+  let verified = false;
+
+  if (/^\d{6}$/.test(rawCode)) {
+    try {
+      const secret = decryptSecret(adminRecord.mfa_secret_enc);
+      verified = verifyTotpToken(secret, rawCode, adminRecord.mfa_last_used_step).valid;
+    } catch {
+      verified = false;
+    }
+  } else {
+    const candidateHash = hashSecretValue(normalizeBackupCode(rawCode));
+    const existingHashes: string[] = Array.isArray(adminRecord.mfa_backup_codes_hash)
+      ? adminRecord.mfa_backup_codes_hash
+      : [];
+    verified = existingHashes.some((h) => typeof h === 'string' && safeTimingEqual(h, candidateHash));
+  }
+
+  if (!verified) {
+    return res.status(401).json({ error: 'Invalid authenticator or backup recovery code.' });
+  }
+
+  const { error } = await supabase
+    .from('admin_configs')
+    .update({
+      mfa_enabled: false,
+      mfa_secret_enc: '',
+      mfa_backup_codes_hash: [],
+      mfa_last_used_step: null,
+      mfa_enrolled_at: null,
+    })
+    .eq('id', adminRecord.id);
+
+  if (error) {
+    return res.status(500).json({ error: error.message });
+  }
+
+  const meta = getClientMeta(req);
+  await recordSecurityEvent({
+    eventType: 'ADMIN_MFA_DISABLED',
+    severity: 'MEDIUM',
+    actorEmail: req.admin!.email,
+    ipAddress: meta.ipAddress,
+    userAgent: meta.userAgent,
+    path: req.originalUrl,
+  });
+
+  return res.json({ ok: true });
 });

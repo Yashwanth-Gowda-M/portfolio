@@ -3,13 +3,10 @@ import { apiFetch } from '../api';
 
 interface OverviewData {
   metrics: {
-    totalVisitors: number;
-    waitingForAdmin: number;
-    activeTakeovers: number;
-    pendingUnanswered: number;
-    activeKbEntries: number;
     highSecurityAlerts: number;
     totalProjects: number;
+    totalExperiences: number;
+    totalCertifications: number;
   };
   recentSecurityEvents: Array<{
     id: string;
@@ -38,20 +35,17 @@ export function OverviewPage({ onNavigate }: { onNavigate: (path: string) => voi
 
   const m = data.metrics;
   const kpis = [
-    { label: 'Waiting for Admin (5m)', val: m.waitingForAdmin, path: '/admin/chats', highlight: m.waitingForAdmin > 0 },
-    { label: 'Active Human Takeovers', val: m.activeTakeovers, path: '/admin/chats' },
-    { label: 'Unanswered Questions', val: m.pendingUnanswered, path: '/admin/chats' },
-    { label: 'Verified Visitors', val: m.totalVisitors, path: '/admin/visitors' },
-    { label: 'Active KB Entries', val: m.activeKbEntries, path: '/admin/knowledge-base' },
-    { label: 'High/Critical Security Alerts', val: m.highSecurityAlerts, path: '/admin/security' },
     { label: 'Portfolio Projects', val: m.totalProjects, path: '/admin/portfolio' },
+    { label: 'Work Experiences', val: m.totalExperiences, path: '/admin/portfolio' },
+    { label: 'Certifications', val: m.totalCertifications, path: '/admin/portfolio' },
+    { label: 'High/Critical Security Alerts', val: m.highSecurityAlerts, path: '/admin/security', highlight: m.highSecurityAlerts > 0 },
   ];
 
   return (
     <div>
       <h1 style={{ fontSize: 24, marginBottom: 6 }}>Control Plane Overview</h1>
       <p style={{ color: 'var(--mut)', marginBottom: 20 }}>
-        Live operational status across Supabase CMS, verified visitor chats, 5-minute escalation jobs, and security audit logs.
+        Live operational status across Supabase CMS and security audit logs.
       </p>
 
       <div className="grid-kpis">

@@ -194,7 +194,7 @@
     "brand_prompt_text": "~/MYG $",
     "hero_status_label": "deployment/portfolio · Running",
     "contact_subtitle": "Open to senior DevOps and platform roles.",
-    "footer_text": "Powered by Supabase, Resend & Server-Side AI",
+    "footer_text": "Powered by Supabase & Resend",
     "default_theme": "dark"
   }
 }

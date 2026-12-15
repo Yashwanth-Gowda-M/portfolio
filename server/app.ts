@@ -6,7 +6,6 @@ import { publicRouter } from './routes/public.js';
 import { adminAuthRouter } from './routes/adminAuth.js';
 import { adminCmsRouter } from './routes/adminCms.js';
 import { adminOpsRouter } from './routes/adminOps.js';
-import { visitorChatRouter } from './routes/visitorChat.js';
 
 export function createApp() {
   const app = express();
@@ -28,7 +27,6 @@ export function createApp() {
   app.use('/api/admin/auth', adminAuthRouter);
   app.use('/api/admin/cms', adminCmsRouter);
   app.use('/api/admin', adminOpsRouter);
-  app.use('/api/visitor', visitorChatRouter);
 
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: 'API route not found.' });

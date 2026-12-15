@@ -7,6 +7,14 @@ import { config } from '../config.js';
 import { getSupabaseAdmin } from '../supabase.js';
 import { recordSecurityEvent, requireAdminAuth, sanitizeExternalUrl } from '../security.js';
 
+function inferProjectLinkKind(label: string, url: string, kind?: string): 'github' | 'website' | 'other' {
+  if (kind === 'github' || kind === 'website' || kind === 'other') return kind;
+  const combined = `${label} ${url}`.toLowerCase();
+  if (combined.includes('github.com') || combined.includes('github')) return 'github';
+  if (url.startsWith('http://') || url.startsWith('https://')) return 'website';
+  return 'other';
+}
+
 export const adminCmsRouter = Router();
 adminCmsRouter.use(requireAdminAuth);
 
@@ -422,6 +430,7 @@ const projectSchema = z.object({
       z.object({
         label: z.string().trim().min(1).max(80),
         url: z.string().trim().min(1).max(500),
+        kind: z.enum(['github', 'website', 'other']).optional(),
       })
     )
     .default([]),
@@ -478,7 +487,14 @@ adminCmsRouter.post('/project', async (req, res) => {
   }
 
   const validLinks = d.links
-    .map((l) => ({ label: l.label, url: sanitizeExternalUrl(l.url) }))
+    .map((l) => {
+      const url = sanitizeExternalUrl(l.url);
+      return {
+        label: l.label,
+        url,
+        kind: inferProjectLinkKind(l.label, url, l.kind),
+      };
+    })
     .filter((l) => Boolean(l.url));
   if (validLinks.length > 0) {
     await supabase.from('project_links').insert(
@@ -486,6 +502,7 @@ adminCmsRouter.post('/project', async (req, res) => {
         project_id: projectId,
         label: l.label,
         url: l.url,
+        kind: l.kind,
         sort_order: idx,
       }))
     );
@@ -817,10 +834,11 @@ adminCmsRouter.post('/import-legacy/execute', async (req, res) => {
       }
       if (p.links?.length) {
         await supabase.from('project_links').insert(
-          p.links.map((l: { label: string; url: string }, idx: number) => ({
+          p.links.map((l: { label: string; url: string; kind?: string }, idx: number) => ({
             project_id: pRow.id,
             label: l.label,
             url: l.url,
+            kind: inferProjectLinkKind(l.label, l.url, l.kind),
             sort_order: idx,
           }))
         );

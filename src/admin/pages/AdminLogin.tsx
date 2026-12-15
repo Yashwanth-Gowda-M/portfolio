@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Lock, Mail, ShieldAlert, Terminal, ArrowLeft } from 'lucide-react';
+import { Lock, Mail, ShieldAlert, ShieldCheck, Terminal, ArrowLeft, KeyRound } from 'lucide-react';
 import { apiFetch, ApiError } from '../api';
 
 interface AdminLoginProps {
@@ -7,9 +7,12 @@ interface AdminLoginProps {
 }
 
 export function AdminLogin({ onSuccess }: AdminLoginProps) {
-  const [step, setStep] = useState<'EMAIL' | 'OTP'>('EMAIL');
+  const [step, setStep] = useState<'EMAIL' | 'OTP' | 'MFA'>('EMAIL');
   const [email, setEmail] = useState('');
   const [otp, setOtp] = useState('');
+  const [challengeToken, setChallengeToken] = useState('');
+  const [mfaMode, setMfaMode] = useState<'TOTP' | 'BACKUP'>('TOTP');
+  const [mfaCode, setMfaCode] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [info, setInfo] = useState('');
@@ -53,16 +56,50 @@ export function AdminLogin({ onSuccess }: AdminLoginProps) {
     setError('');
     setLoading(true);
     try {
-      const res = await apiFetch<{ admin: { email: string; displayName: string; role: string } }>(
-        '/api/admin/auth/verify-otp',
-        {
-          method: 'POST',
-          body: JSON.stringify({ email: email.trim(), otp: otp.trim() }),
-        }
-      );
-      onSuccess(res.admin);
+      const res = await apiFetch<{
+        admin?: { email: string; displayName: string; role: string };
+        mfaRequired?: boolean;
+        challengeToken?: string;
+        message?: string;
+      }>('/api/admin/auth/verify-otp', {
+        method: 'POST',
+        body: JSON.stringify({ email: email.trim(), otp: otp.trim() }),
+      });
+      if (res.mfaRequired && res.challengeToken) {
+        setChallengeToken(res.challengeToken);
+        setMfaMode('TOTP');
+        setMfaCode('');
+        setInfo(res.message || 'Enter the 6-digit code from your authenticator app.');
+        setStep('MFA');
+        return;
+      }
+      if (res.admin) {
+        onSuccess(res.admin);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'OTP verification failed.');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleVerifyMfa(e: React.FormEvent) {
+    e.preventDefault();
+    setError('');
+    setLoading(true);
+    try {
+      const endpoint = mfaMode === 'TOTP' ? '/api/admin/auth/mfa/verify' : '/api/admin/auth/mfa/backup-verify';
+      const body =
+        mfaMode === 'TOTP'
+          ? { challengeToken, code: mfaCode.trim() }
+          : { challengeToken, backupCode: mfaCode.trim() };
+      const res = await apiFetch<{ admin: { email: string; displayName: string; role: string } }>(endpoint, {
+        method: 'POST',
+        body: JSON.stringify(body),
+      });
+      onSuccess(res.admin);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'MFA verification failed.');
     } finally {
       setLoading(false);
     }
@@ -111,7 +148,7 @@ export function AdminLogin({ onSuccess }: AdminLoginProps) {
         )}
         {info && <div className="alert ok">{info}</div>}
 
-        {step === 'EMAIL' ? (
+        {step === 'EMAIL' && (
           <form onSubmit={handleRequestOtp}>
             <div className="fld">
               <label htmlFor="adminEmail">REGISTERED ADMINISTRATOR EMAIL</label>
@@ -129,7 +166,9 @@ export function AdminLogin({ onSuccess }: AdminLoginProps) {
               <Mail size={15} /> {loading ? 'Validating Allowlist…' : 'Send One-Time Passcode'}
             </button>
           </form>
-        ) : (
+        )}
+
+        {step === 'OTP' && (
           <form onSubmit={handleVerifyOtp}>
             <div className="fld">
               <label htmlFor="adminOtp">6-DIGIT OTP SENT TO {email.toUpperCase()}</label>
@@ -147,7 +186,7 @@ export function AdminLogin({ onSuccess }: AdminLoginProps) {
               />
             </div>
             <button type="submit" className="btn ok" style={{ width: '100%', marginBottom: 10 }} disabled={loading}>
-              <Terminal size={15} /> {loading ? 'Verifying Session…' : 'Verify & Enter Portal'}
+              <Terminal size={15} /> {loading ? 'Verifying Session…' : 'Verify & Continue'}
             </button>
             <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10 }}>
               <button type="button" className="btn alt sm" disabled={cooldown > 0 || loading} onClick={handleResend}>
@@ -163,6 +202,59 @@ export function AdminLogin({ onSuccess }: AdminLoginProps) {
                 }}
               >
                 Change Email
+              </button>
+            </div>
+          </form>
+        )}
+
+        {step === 'MFA' && (
+          <form onSubmit={handleVerifyMfa}>
+            <div className="fld">
+              <label htmlFor="adminMfaCode">
+                {mfaMode === 'TOTP' ? '6-DIGIT AUTHENTICATOR CODE' : 'ONE-TIME BACKUP RECOVERY CODE'}
+              </label>
+              <input
+                id="adminMfaCode"
+                inputMode={mfaMode === 'TOTP' ? 'numeric' : 'text'}
+                maxLength={mfaMode === 'TOTP' ? 6 : 24}
+                required
+                autoFocus
+                placeholder={mfaMode === 'TOTP' ? '123456' : 'XXXX-XXXX'}
+                style={{ letterSpacing: mfaMode === 'TOTP' ? 6 : 3, textAlign: 'center', fontFamily: 'JetBrains Mono, monospace', fontSize: 20 }}
+                value={mfaCode}
+                onChange={(e) =>
+                  setMfaCode(mfaMode === 'TOTP' ? e.target.value.replace(/\D/g, '').slice(0, 6) : e.target.value)
+                }
+              />
+            </div>
+            <button type="submit" className="btn ok" style={{ width: '100%', marginBottom: 10 }} disabled={loading}>
+              <ShieldCheck size={15} /> {loading ? 'Verifying MFA…' : 'Complete MFA Sign-In'}
+            </button>
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="btn alt sm"
+                onClick={() => {
+                  setMfaMode((m) => (m === 'TOTP' ? 'BACKUP' : 'TOTP'));
+                  setMfaCode('');
+                  setError('');
+                }}
+              >
+                <KeyRound size={13} /> {mfaMode === 'TOTP' ? 'Use Backup Code' : 'Use Authenticator Code'}
+              </button>
+              <button
+                type="button"
+                className="btn alt sm"
+                onClick={() => {
+                  setStep('EMAIL');
+                  setOtp('');
+                  setChallengeToken('');
+                  setMfaCode('');
+                  setError('');
+                  setInfo('');
+                }}
+              >
+                Start Over
               </button>
             </div>
           </form>

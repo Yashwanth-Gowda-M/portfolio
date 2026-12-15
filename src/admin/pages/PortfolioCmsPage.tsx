@@ -885,8 +885,8 @@ export function PortfolioCmsPage() {
               <div className="fld"><label>Email</label><input type="email" required value={contactForm.email} onChange={(e) => setContactForm({ ...contactForm, email: e.target.value })} /></div>
               <div className="fld"><label>Phone</label><input value={contactForm.phone} onChange={(e) => setContactForm({ ...contactForm, phone: e.target.value })} /></div>
               <div className="fld"><label>Location</label><input value={contactForm.location} onChange={(e) => setContactForm({ ...contactForm, location: e.target.value })} /></div>
-              <div className="fld"><label>WhatsApp URL (Fallback CTA)</label><input type="url" value={contactForm.whatsapp_url} onChange={(e) => setContactForm({ ...contactForm, whatsapp_url: e.target.value })} /></div>
-              <div className="fld"><label>Instagram URL (Fallback CTA)</label><input type="url" value={contactForm.instagram_url} onChange={(e) => setContactForm({ ...contactForm, instagram_url: e.target.value })} /></div>
+              <div className="fld"><label>WhatsApp URL</label><input type="url" value={contactForm.whatsapp_url} onChange={(e) => setContactForm({ ...contactForm, whatsapp_url: e.target.value })} /></div>
+              <div className="fld"><label>Instagram URL</label><input type="url" value={contactForm.instagram_url} onChange={(e) => setContactForm({ ...contactForm, instagram_url: e.target.value })} /></div>
             </div>
             <button type="submit" className="btn ok">Save Contact Info</button>
           </form>

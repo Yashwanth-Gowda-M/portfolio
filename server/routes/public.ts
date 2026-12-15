@@ -16,29 +16,17 @@ publicRouter.get('/health', (_req, res) => {
 
 publicRouter.get('/public-config', async (_req, res) => {
   const supabasePublic = getPublicSupabaseConfig();
-  let whatsappUrl = '';
-  let instagramUrl = '';
   let siteName = config.defaultSiteName;
 
   if (isSupabaseConfigured()) {
     try {
       const supabase = getSupabaseAdmin();
-      const [{ data: contact }, { data: siteCfg }] = await Promise.all([
-        supabase
-          .from('contact_info')
-          .select('whatsapp_url, instagram_url')
-          .eq('is_published', true)
-          .limit(1)
-          .maybeSingle(),
-        supabase
-          .from('website_configs')
-          .select('site_title')
-          .order('updated_at', { ascending: false })
-          .limit(1)
-          .maybeSingle(),
-      ]);
-      if (contact?.whatsapp_url) whatsappUrl = contact.whatsapp_url;
-      if (contact?.instagram_url) instagramUrl = contact.instagram_url;
+      const { data: siteCfg } = await supabase
+        .from('website_configs')
+        .select('site_title')
+        .order('updated_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
       if (siteCfg?.site_title) siteName = siteCfg.site_title;
     } catch {
       // Non-fatal; public portfolio loader handles DB readiness reporting
@@ -48,8 +36,6 @@ publicRouter.get('/public-config', async (_req, res) => {
   res.json({
     supabase: supabasePublic,
     siteName,
-    whatsappUrl,
-    instagramUrl,
     otpResendCooldownSeconds: config.otpResendCooldownSeconds,
     integrations: getIntegrationStatus(),
   });
@@ -84,7 +70,6 @@ publicRouter.get('/portfolio', async (_req, res) => {
       socialRes,
       resumeCfgRes,
       siteCfgRes,
-      aiInstrRes,
     ] = await Promise.all([
       supabase.from('personal_profiles').select('*').eq('is_published', true).order('updated_at', { ascending: false }).limit(1).maybeSingle(),
       supabase.from('professional_summaries').select('*').eq('is_published', true).order('sort_order', { ascending: true }).limit(1).maybeSingle(),
@@ -103,7 +88,6 @@ publicRouter.get('/portfolio', async (_req, res) => {
       supabase.from('social_links').select('*').eq('is_published', true).order('sort_order', { ascending: true }),
       supabase.from('resume_configs').select('*').eq('is_active', true).order('updated_at', { ascending: false }).limit(1).maybeSingle(),
       supabase.from('website_configs').select('*').order('updated_at', { ascending: false }).limit(1).maybeSingle(),
-      supabase.from('ai_instructions').select('greeting_message').eq('instruction_key', 'default').eq('is_active', true).maybeSingle(),
     ]);
 
     const errors = [
@@ -255,7 +239,6 @@ publicRouter.get('/portfolio', async (_req, res) => {
       })),
       resumeConfig: resumeCfgRes.data || null,
       websiteConfig: siteCfgRes.data || null,
-      aiGreeting: aiInstrRes.data?.greeting_message || "Hi, I'm Yashwanth's portfolio AI assistant. How can I help you?",
     });
   } catch (err) {
     console.error('GET /api/portfolio error:', err);
