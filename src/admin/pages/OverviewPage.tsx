@@ -20,14 +20,27 @@ interface OverviewData {
   integrations: Record<string, boolean>;
 }
 
+interface ContactMessageItem {
+  id: string;
+  name: string;
+  email: string;
+  message: string;
+  email_status: 'PENDING' | 'SENT' | 'FAILED';
+  created_at: string;
+}
+
 export function OverviewPage({ onNavigate }: { onNavigate: (path: string) => void }) {
   const [data, setData] = useState<OverviewData | null>(null);
+  const [messages, setMessages] = useState<ContactMessageItem[]>([]);
   const [error, setError] = useState('');
 
   useEffect(() => {
     apiFetch<OverviewData>('/api/admin/overview')
       .then(setData)
       .catch((e) => setError(e.message));
+    apiFetch<{ messages: ContactMessageItem[] }>('/api/admin/messages')
+      .then((res) => setMessages(res.messages || []))
+      .catch(() => {});
   }, []);
 
   if (error) return <div className="alert bad">{error}</div>;
@@ -128,6 +141,42 @@ export function OverviewPage({ onNavigate }: { onNavigate: (path: string) => voi
             </div>
           )}
         </div>
+      </div>
+
+      <div className="card" style={{ marginTop: 18 }}>
+        <h3 style={{ marginBottom: 12 }}>Recent Messages</h3>
+        {messages.length === 0 ? (
+          <p style={{ color: 'var(--mut)', fontSize: 13.5 }}>No visitor messages received yet.</p>
+        ) : (
+          <div className="tbl-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>From</th>
+                  <th>Message</th>
+                  <th>Email Alert</th>
+                  <th>Time</th>
+                </tr>
+              </thead>
+              <tbody>
+                {messages.map((msg) => (
+                  <tr key={msg.id}>
+                    <td className="mono" style={{ fontSize: 12 }}>{msg.name} &lt;{msg.email}&gt;</td>
+                    <td style={{ fontSize: 13, maxWidth: 420 }}>{msg.message}</td>
+                    <td>
+                      <span className={`badge ${msg.email_status === 'SENT' ? 'ok' : msg.email_status === 'FAILED' ? 'bad' : 'warn'}`}>
+                        {msg.email_status}
+                      </span>
+                    </td>
+                    <td className="mono" style={{ fontSize: 11.5, color: 'var(--mut)' }}>
+                      {new Date(msg.created_at).toLocaleString()}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
     </div>
   );

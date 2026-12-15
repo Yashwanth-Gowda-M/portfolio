@@ -220,6 +220,31 @@ h2{overflow-wrap:anywhere}
 .st.warn{color:var(--warn)}
 .notice-banner{max-width:1180px;margin:16px auto 0;padding:12px 18px;border-radius:10px;border:1px solid var(--warn);background:rgba(245,165,36,.08);color:var(--tx);font:13px 'JetBrains Mono',monospace}
 #resumeToast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:70;padding:10px 16px;border-radius:10px;background:var(--panel);border:1px solid var(--warn);color:var(--tx);font:13px 'JetBrains Mono',monospace;box-shadow:var(--sh)}
+/* contact section two-column layout & terminal message form */
+.contact-wrap{display:grid;grid-template-columns:1fr 1fr;gap:20px;align-items:start}
+#contactList .win,#contactForm .win{margin:0}
+#contactList .tr{min-width:0}
+#contactList .wc{overflow-x:visible}
+#contactList .tr>*{min-width:0;overflow-wrap:anywhere}
+.cf{display:grid;gap:12px;position:relative}
+.cf-head{font:700 18px/1.3 'Sora','Space Grotesk',sans-serif;color:var(--tx);margin:2px 0 4px}
+.cf-field{display:grid;gap:6px}
+.cf-lblrow{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.cf-field label,.cf-cnt{font:600 12px 'JetBrains Mono',ui-monospace,monospace;color:var(--mut)}
+.cf-field input,.cf-field textarea{width:100%;font:500 13.5px/1.55 'JetBrains Mono',ui-monospace,monospace;color:var(--tx);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px 12px;transition:border-color .18s,box-shadow .18s}
+.cf-field textarea{min-height:112px;resize:vertical}
+.cf-field input::placeholder,.cf-field textarea::placeholder{color:var(--mut);opacity:.7}
+.cf-field input:focus,.cf-field textarea:focus{outline:none;border-color:var(--k8s);box-shadow:0 0 0 3px color-mix(in srgb,var(--k8s) 28%,transparent)}
+.cf-field input[aria-invalid="true"],.cf-field textarea[aria-invalid="true"]{border-color:var(--bad)}
+.cf-err{font:500 12px 'JetBrains Mono',ui-monospace,monospace;color:var(--bad)}
+.cf-err:empty{display:none}
+.cf .btn{margin:2px 0 0;width:fit-content}
+.cf .btn:disabled{opacity:.6;cursor:not-allowed;filter:none}
+.cf-status{display:none;font:500 13px/1.5 'JetBrains Mono',ui-monospace,monospace;margin-top:2px}
+.cf-status.ok{display:block;color:var(--ok)}
+.cf-status.bad{display:block;color:var(--bad)}
+.hp{position:absolute;left:-9999px;opacity:0;height:0;width:0}
+@media(max-width:900px){.contact-wrap{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
@@ -241,7 +266,7 @@ h2{overflow-wrap:anywhere}
 <section id="skills"><h2 class="rv">Skill sets<code>kind: Service</code></h2><p class="sub rv"></p><div class="grid" id="skillList"></div></section>
 <section id="achievements"><h2 class="rv">Achievements<code>kind: Job</code></h2><p class="sub rv"></p><div class="grid" id="achList"></div></section>
 <section id="projects"><h2 class="rv">Projects<code>kind: Pod</code></h2><p class="sub rv"></p><div class="grid" id="projList"></div></section>
-<section id="contact"><h2 class="rv">Contact me<code>kind: Ingress</code></h2><p class="sub rv"></p><div class="grid" id="contactList"></div></section>
+<section id="contact"><h2 class="rv">Contact me<code>kind: Ingress</code></h2><p class="sub rv"></p><div class="contact-wrap"><div id="contactList"></div><div id="contactForm"></div></div></section>
 
 <footer>Powered by Supabase & Resend</footer>
 <div id="resumeToast" hidden></div>

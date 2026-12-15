@@ -428,8 +428,191 @@ function renderPortfolio(D: PortfolioPayload) {
       );
     }
   }
+  renderContactForm();
 
   bindMotionAndLabels(D.intro || '', totalYrs, projectsCount);
+}
+
+function renderContactForm() {
+  const formWrap = $('#contactForm');
+  if (!formWrap) return;
+
+  formWrap.innerHTML = W(
+    'kubectl apply -f message.yaml',
+    `<div class="cf-head">${E('Send a message')}</div>` +
+      `<form id="contactMessageForm" class="cf" novalidate>` +
+      `<div class="hp" aria-hidden="true">` +
+      `<label for="cmWebsite">Website</label>` +
+      `<input id="cmWebsite" name="website" type="text" tabindex="-1" autocomplete="off">` +
+      `</div>` +
+      `<div class="cf-field">` +
+      `<label for="cmName">Name</label>` +
+      `<input id="cmName" name="name" type="text" required minlength="2" maxlength="80" autocomplete="name" placeholder="Your name" aria-describedby="cmErrName">` +
+      `<div class="cf-err" id="cmErrName" aria-live="polite"></div>` +
+      `</div>` +
+      `<div class="cf-field">` +
+      `<label for="cmEmail">Email</label>` +
+      `<input id="cmEmail" name="email" type="email" required maxlength="254" autocomplete="email" placeholder="you@example.com" aria-describedby="cmErrEmail">` +
+      `<div class="cf-err" id="cmErrEmail" aria-live="polite"></div>` +
+      `</div>` +
+      `<div class="cf-field">` +
+      `<div class="cf-lblrow"><label for="cmMessage">Message</label><span id="cmCount" class="cf-cnt">0/2000</span></div>` +
+      `<textarea id="cmMessage" name="message" required minlength="10" maxlength="2000" placeholder="Write your message (10-2000 characters)..." aria-describedby="cmErrMessage"></textarea>` +
+      `<div class="cf-err" id="cmErrMessage" aria-live="polite"></div>` +
+      `</div>` +
+      `<button type="submit" id="cmSubmit" class="btn">Send message</button>` +
+      `<div id="cmStatus" class="cf-status" role="status" aria-live="polite"></div>` +
+      `</form>`
+  );
+
+  bindContactForm();
+}
+
+function bindContactForm() {
+  const form = $<HTMLFormElement>('#contactMessageForm');
+  const nameInput = $<HTMLInputElement>('#cmName');
+  const emailInput = $<HTMLInputElement>('#cmEmail');
+  const msgInput = $<HTMLTextAreaElement>('#cmMessage');
+  const hpInput = $<HTMLInputElement>('#cmWebsite');
+  const countEl = $('#cmCount');
+  const submitBtn = $<HTMLButtonElement>('#cmSubmit');
+  const statusEl = $('#cmStatus');
+  const errName = $('#cmErrName');
+  const errEmail = $('#cmErrEmail');
+  const errMsg = $('#cmErrMessage');
+
+  if (!form || !nameInput || !emailInput || !msgInput || !submitBtn || !statusEl || !errName || !errEmail || !errMsg) {
+    return;
+  }
+
+  let isSubmitting = false;
+  let cooldownUntil = 0;
+  let cooldownTimer: number | undefined;
+
+  const setFieldError = (input: HTMLInputElement | HTMLTextAreaElement, errEl: HTMLElement, message: string) => {
+    errEl.textContent = message;
+    if (message) input.setAttribute('aria-invalid', 'true');
+    else input.removeAttribute('aria-invalid');
+  };
+
+  const updateCount = () => {
+    if (countEl) countEl.textContent = `${msgInput.value.length}/2000`;
+  };
+
+  const validate = () => {
+    const name = nameInput.value.trim();
+    const email = emailInput.value.trim();
+    const message = msgInput.value.trim();
+    let ok = true;
+
+    if (!name) {
+      setFieldError(nameInput, errName, 'Name is required.');
+      ok = false;
+    } else if (name.length < 2) {
+      setFieldError(nameInput, errName, 'Name must be at least 2 characters.');
+      ok = false;
+    } else if (name.length > 80) {
+      setFieldError(nameInput, errName, 'Name must be 80 characters or fewer.');
+      ok = false;
+    } else {
+      setFieldError(nameInput, errName, '');
+    }
+
+    if (!email) {
+      setFieldError(emailInput, errEmail, 'Email is required.');
+      ok = false;
+    } else if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      setFieldError(emailInput, errEmail, 'Please enter a valid email address.');
+      ok = false;
+    } else {
+      setFieldError(emailInput, errEmail, '');
+    }
+
+    if (!message) {
+      setFieldError(msgInput, errMsg, 'Message is required.');
+      ok = false;
+    } else if (message.length < 10) {
+      setFieldError(msgInput, errMsg, 'Message must be at least 10 characters.');
+      ok = false;
+    } else if (message.length > 2000) {
+      setFieldError(msgInput, errMsg, 'Message must be 2000 characters or fewer.');
+      ok = false;
+    } else {
+      setFieldError(msgInput, errMsg, '');
+    }
+
+    return ok;
+  };
+
+  nameInput.addEventListener('input', () => setFieldError(nameInput, errName, ''));
+  emailInput.addEventListener('input', () => setFieldError(emailInput, errEmail, ''));
+  msgInput.addEventListener('input', () => {
+    setFieldError(msgInput, errMsg, '');
+    updateCount();
+  });
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (isSubmitting || Date.now() < cooldownUntil) return;
+
+    statusEl.className = 'cf-status';
+    statusEl.textContent = '';
+
+    if (!validate()) {
+      form.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+      return;
+    }
+
+    isSubmitting = true;
+    submitBtn.disabled = true;
+    submitBtn.textContent = 'Sending...';
+
+    let succeeded = false;
+    try {
+      const res = await fetch('/api/contact', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: nameInput.value.trim(),
+          email: emailInput.value.trim(),
+          message: msgInput.value.trim(),
+          website: hpInput?.value || '',
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+
+      if (!res.ok || !data.ok) {
+        statusEl.className = 'cf-status bad';
+        statusEl.textContent = data.error || 'error: failed to send, please try again or email me directly.';
+        return;
+      }
+
+      succeeded = true;
+      form.reset();
+      updateCount();
+      setFieldError(nameInput, errName, '');
+      setFieldError(emailInput, errEmail, '');
+      setFieldError(msgInput, errMsg, '');
+      statusEl.className = 'cf-status ok';
+      statusEl.textContent = "message/created ✔ Thanks, I'll get back to you soon.";
+
+      cooldownUntil = Date.now() + 30_000;
+      clearTimeout(cooldownTimer);
+      cooldownTimer = window.setTimeout(() => {
+        cooldownUntil = 0;
+        submitBtn.disabled = false;
+      }, 30_000);
+    } catch {
+      statusEl.className = 'cf-status bad';
+      statusEl.textContent = 'error: failed to send, please try again or email me directly.';
+    } finally {
+      isSubmitting = false;
+      submitBtn.textContent = 'Send message';
+      if (!succeeded) {
+        submitBtn.disabled = false;
+      }
+    }
+  });
 }
 
 function bindMotionAndLabels(introText: string, totalYrs: number, projectsCount: number) {
@@ -937,6 +1120,13 @@ async function boot() {
       banner.textContent = 'Unable to reach portfolio API. Verify server and Supabase connection.';
       banner.removeAttribute('hidden');
     }
+    const contactEl = $('#contactList');
+    if (contactEl) {
+      contactEl.className = '';
+      contactEl.innerHTML = renderEmptyWindow('kubectl get ingress contact', 'Contact details temporarily unavailable.');
+    }
+    renderContactForm();
+    bindMotionAndLabels('', 0, 0);
   }
 }
 

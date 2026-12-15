@@ -81,6 +81,31 @@ export const EmailTemplates = {
       ),
     };
   },
+
+  contactMessage(params: {
+    name: string;
+    email: string;
+    message: string;
+    ipAddress: string;
+    timestamp: string;
+  }) {
+    const safeSubjectName = params.name.replace(/[\r\n]+/g, ' ').trim();
+    return {
+      subject: `New portfolio message from ${safeSubjectName}`,
+      html: wrapEmailLayout(
+        'New Portfolio Contact Message',
+        'NEW MESSAGE · CONTACT FORM',
+        `<table style="width:100%;border-collapse:collapse;margin-bottom:16px;font-family:monospace;font-size:13px;">
+           <tr><td style="padding:6px 0;color:#8192b5;width:110px;">Name</td><td style="color:#fff;">${escapeHtml(params.name)}</td></tr>
+           <tr><td style="padding:6px 0;color:#8192b5;">Email</td><td style="color:#58bfff;">${escapeHtml(params.email)}</td></tr>
+           <tr><td style="padding:6px 0;color:#8192b5;">IP Address</td><td style="color:#fff;">${escapeHtml(params.ipAddress || 'Unavailable')}</td></tr>
+           <tr><td style="padding:6px 0;color:#8192b5;">Timestamp</td><td style="color:#fff;">${escapeHtml(params.timestamp)}</td></tr>
+         </table>
+         <div style="padding:14px 16px;background:#050810;border:1px solid #1d2a47;border-radius:8px;color:#edf2fc;line-height:1.65;white-space:pre-wrap;">${escapeHtml(params.message)}</div>
+         <p style="margin-top:14px;color:#8192b5;font-size:12px;">Reply directly to this email to respond to ${escapeHtml(params.email)}.</p>`
+      ),
+    };
+  },
 };
 
 async function logNotification(entry: {
@@ -115,6 +140,7 @@ async function deliverViaResend(params: {
   to: string | string[];
   subject: string;
   html: string;
+  replyTo?: string;
   templateName: string;
   metadata?: Record<string, unknown>;
 }): Promise<{ ok: boolean; id?: string; error?: string }> {
@@ -156,6 +182,7 @@ async function deliverViaResend(params: {
       to: recipients,
       subject: params.subject,
       html: params.html,
+      ...(params.replyTo ? { replyTo: params.replyTo } : {}),
     });
 
     if (error) {
@@ -224,6 +251,7 @@ export async function sendResendEmail(params: {
   to: string | string[];
   subject: string;
   html: string;
+  replyTo?: string;
   templateName: string;
   metadata?: Record<string, unknown>;
 }): Promise<{ ok: boolean; id?: string; error?: string }> {
@@ -233,6 +261,7 @@ export async function sendResendEmail(params: {
     to: params.to,
     subject: params.subject,
     html: params.html,
+    ...(params.replyTo ? { replyTo: params.replyTo } : {}),
     templateName: params.templateName,
     metadata: params.metadata,
   });

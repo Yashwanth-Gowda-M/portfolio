@@ -52,6 +52,21 @@ adminOpsRouter.get('/overview', async (_req, res) => {
   });
 });
 
+// Recent Visitor Contact Messages (Read-only)
+adminOpsRouter.get('/messages', async (_req, res) => {
+  const supabase = getSupabaseAdmin();
+  const { data, error } = await supabase
+    .from('contact_messages')
+    .select('id, name, email, message, email_status, is_read, created_at')
+    .order('created_at', { ascending: false })
+    .limit(10);
+
+  if (error) {
+    return res.json({ messages: [], tableReady: false });
+  }
+  return res.json({ messages: data || [], tableReady: true });
+});
+
 // Security Events & Audit Logs
 adminOpsRouter.get('/security', async (_req, res) => {
   const supabase = getSupabaseAdmin();

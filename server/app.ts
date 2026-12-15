@@ -2,6 +2,7 @@ import express from 'express';
 import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
 import { verifyCsrfOrigin } from './security.js';
+import { contactRouter } from './routes/contact.js';
 import { publicRouter } from './routes/public.js';
 import { adminAuthRouter } from './routes/adminAuth.js';
 import { adminCmsRouter } from './routes/adminCms.js';
@@ -20,10 +21,15 @@ export function createApp() {
   );
 
   app.use(cookieParser());
-  app.use(express.json({ limit: '8mb' }));
+  const globalJsonParser = express.json({ limit: '8mb' });
+  app.use((req, res, next) => {
+    if (req.path === '/api/contact') return next();
+    return globalJsonParser(req, res, next);
+  });
   app.use('/api', verifyCsrfOrigin);
 
   app.use('/api', publicRouter);
+  app.use('/api', contactRouter);
   app.use('/api/admin/auth', adminAuthRouter);
   app.use('/api/admin/cms', adminCmsRouter);
   app.use('/api/admin', adminOpsRouter);
