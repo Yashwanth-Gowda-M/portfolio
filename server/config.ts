@@ -42,6 +42,7 @@ export const config = {
   otpMaxAttempts: 5,
   mfaChallengeExpirySeconds: 300,
   adminSessionMaxAgeSeconds: 86400,
+  adminSessionIdleTimeoutSeconds: 600,
 };
 
 export function getRequestOrigin(req?: Request): string {

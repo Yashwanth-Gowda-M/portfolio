@@ -141,12 +141,14 @@ async function issueAdminSession(params: {
   const tokenHash = hashSecretValue(rawToken);
   const expiresAt = new Date(Date.now() + config.adminSessionMaxAgeSeconds * 1000).toISOString();
 
+  const nowIso = new Date().toISOString();
   const { error: sessErr } = await supabase.from('admin_sessions').insert({
     admin_id: params.adminRecord.id,
     email: params.adminRecord.email,
     token_hash: tokenHash,
     ip_address: params.meta.ipAddress,
     user_agent: params.meta.userAgent,
+    last_seen_at: nowIso,
     expires_at: expiresAt,
   });
 
@@ -688,6 +690,14 @@ adminAuthRouter.get('/me', requireAdminAuth, (req, res) => {
   res.json({
     authenticated: true,
     admin: req.admin,
+    idleTimeoutSeconds: config.adminSessionIdleTimeoutSeconds,
+  });
+});
+
+adminAuthRouter.post('/ping', requireAdminAuth, (_req, res) => {
+  res.json({
+    ok: true,
+    idleTimeoutSeconds: config.adminSessionIdleTimeoutSeconds,
   });
 });
 

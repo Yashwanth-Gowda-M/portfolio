@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { config } from '../server/config.js';
+import { isAdminSessionIdleExpired } from '../server/security.js';
 import { EmailTemplates } from '../server/email.js';
 import { createApp } from '../server/app.js';
 
@@ -23,6 +25,37 @@ test('adminLoginOtp template renders 6-digit numeric OTP without Supabase sign-i
   assert.equal(tpl.subject, 'Admin Portal – Login Verification');
   assert.ok(tpl.html.includes('482910'), 'Email HTML must display the 6-digit OTP');
   assert.equal(/supabase|your sign-in link/i.test(tpl.html), false, 'Email must not reference Supabase sign-in links');
+});
+
+test('admin session idle timeout expires after 10 minutes of inactivity and fails closed', async () => {
+  assert.equal(config.adminSessionIdleTimeoutSeconds, 600);
+  const baseMs = Date.UTC(2026, 11, 17, 12, 0, 0);
+
+  assert.equal(
+    isAdminSessionIdleExpired(new Date(baseMs).toISOString(), null, baseMs + 9 * 60 * 1000 + 59 * 1000),
+    false
+  );
+  assert.equal(
+    isAdminSessionIdleExpired(new Date(baseMs).toISOString(), null, baseMs + 10 * 60 * 1000),
+    true
+  );
+  assert.equal(
+    isAdminSessionIdleExpired(null, new Date(baseMs).toISOString(), baseMs + 11 * 60 * 1000),
+    true
+  );
+  assert.equal(isAdminSessionIdleExpired(null, null, baseMs), true);
+  assert.equal(isAdminSessionIdleExpired('not-a-date', null, baseMs), true);
+
+  const app = createApp();
+  const server = app.listen(0);
+  const addr = server.address();
+  assert.ok(addr && typeof addr !== 'string');
+  try {
+    const res = await fetch(`http://127.0.0.1:${addr.port}/api/admin/auth/ping`, { method: 'POST' });
+    assert.equal(res.status, 401);
+  } finally {
+    server.close();
+  }
 });
 
 test('AI assistant, visitor chat, and Gemini integrations are completely removed', async () => {

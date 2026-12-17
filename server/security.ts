@@ -186,13 +186,26 @@ export function extractAdminToken(req: Request): string | null {
   return null;
 }
 
+export function isAdminSessionIdleExpired(
+  lastSeenAt: string | null | undefined,
+  createdAt?: string | null,
+  nowMs = Date.now()
+): boolean {
+  const idleMs = config.adminSessionIdleTimeoutSeconds * 1000;
+  const referenceIso = lastSeenAt || createdAt;
+  if (!referenceIso) return true;
+  const lastSeenMs = new Date(referenceIso).getTime();
+  if (!Number.isFinite(lastSeenMs)) return true;
+  return nowMs - lastSeenMs >= idleMs;
+}
+
 export async function verifyAdminToken(rawToken: string): Promise<AuthenticatedAdmin | null> {
   if (!isSupabaseConfigured() || !rawToken) return null;
   const tokenHash = hashSecretValue(rawToken);
   const supabase = getSupabaseAdmin();
   const { data: session, error } = await supabase
     .from('admin_sessions')
-    .select('id, admin_id, email, expires_at, revoked_at, admin_configs!inner(id, email, display_name, role, is_active)')
+    .select('id, admin_id, email, expires_at, revoked_at, last_seen_at, created_at, admin_configs!inner(id, email, display_name, role, is_active)')
     .eq('token_hash', tokenHash)
     .is('revoked_at', null)
     .gt('expires_at', new Date().toISOString())
@@ -207,6 +220,25 @@ export async function verifyAdminToken(rawToken: string): Promise<AuthenticatedA
   if (!adminCfg || !adminCfg.is_active) return null;
 
   if (!config.adminEmail || adminCfg.email.toLowerCase() !== config.adminEmail) {
+    return null;
+  }
+
+  if (isAdminSessionIdleExpired(session.last_seen_at, session.created_at)) {
+    await supabase
+      .from('admin_sessions')
+      .update({ revoked_at: new Date().toISOString() })
+      .eq('id', session.id)
+      .is('revoked_at', null);
+
+    await recordSecurityEvent({
+      eventType: 'ADMIN_SESSION_IDLE_TIMEOUT',
+      severity: 'INFO',
+      actorEmail: adminCfg.email,
+      details: {
+        sessionId: session.id,
+        idleTimeoutSeconds: config.adminSessionIdleTimeoutSeconds,
+      },
+    });
     return null;
   }
 

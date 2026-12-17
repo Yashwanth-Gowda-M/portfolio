@@ -30,6 +30,19 @@ export async function apiFetch<T = unknown>(url: string, options: RequestInit = 
   }
 
   if (!res.ok) {
+    const isAuthChallengeEndpoint =
+      url.startsWith('/api/admin/auth/request-otp') ||
+      url.startsWith('/api/admin/auth/verify-otp') ||
+      url.startsWith('/api/admin/auth/mfa/') ||
+      url.startsWith('/api/admin/auth/logout') ||
+      url === '/api/admin/auth/me';
+    if (res.status === 401 && url.startsWith('/api/admin/') && !isAuthChallengeEndpoint && typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('admin-session-expired', {
+          detail: String(json.error || 'Administrator session expired due to inactivity.'),
+        })
+      );
+    }
     throw new ApiError(String(json.error || `Request failed (${res.status})`), res.status, json);
   }
   return json as T;

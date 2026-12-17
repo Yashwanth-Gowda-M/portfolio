@@ -4,9 +4,10 @@ import { apiFetch, ApiError } from '../api';
 
 interface AdminLoginProps {
   onSuccess: (admin: { email: string; displayName: string; role: string }) => void;
+  notice?: string;
 }
 
-export function AdminLogin({ onSuccess }: AdminLoginProps) {
+export function AdminLogin({ onSuccess, notice }: AdminLoginProps) {
   const [step, setStep] = useState<'EMAIL' | 'OTP' | 'MFA'>('EMAIL');
   const [email, setEmail] = useState('');
   const [otp, setOtp] = useState('');
@@ -14,9 +15,15 @@ export function AdminLogin({ onSuccess }: AdminLoginProps) {
   const [mfaMode, setMfaMode] = useState<'TOTP' | 'BACKUP'>('TOTP');
   const [mfaCode, setMfaCode] = useState('');
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState(notice || '');
   const [info, setInfo] = useState('');
   const [cooldown, setCooldown] = useState(0);
+
+  useEffect(() => {
+    if (notice) {
+      setError(notice);
+    }
+  }, [notice]);
 
   useEffect(() => {
     if (cooldown <= 0) return;

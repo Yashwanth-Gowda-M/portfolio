@@ -1,4 +1,4 @@
-import React, { Component, useEffect, useState } from 'react';
+import React, { Component, useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity,
   Briefcase,
@@ -76,10 +76,18 @@ function normalizeRoute(pathname: string): string {
   return '/admin';
 }
 
+const DEFAULT_IDLE_TIMEOUT_MS = 10 * 60 * 1000;
+const ACTIVITY_PING_INTERVAL_MS = 60 * 1000;
+
 function AdminAppShell() {
   const [route, setRoute] = useState<string>(() => normalizeRoute(window.location.pathname));
   const [authChecked, setAuthChecked] = useState(false);
   const [admin, setAdmin] = useState<AdminIdentity | null>(null);
+  const [idleTimeoutMs, setIdleTimeoutMs] = useState<number>(DEFAULT_IDLE_TIMEOUT_MS);
+  const [sessionNotice, setSessionNotice] = useState('');
+  const lastActivityRef = useRef<number>(Date.now());
+  const lastPingRef = useRef<number>(Date.now());
+  const loggingOutRef = useRef<boolean>(false);
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
     try {
       return document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
@@ -88,13 +96,13 @@ function AdminAppShell() {
     }
   });
 
-  function navigate(target: string) {
+  const navigate = useCallback((target: string) => {
     const clean = normalizeRoute(target);
     if (window.location.pathname !== clean) {
       window.history.pushState({}, '', clean);
     }
     setRoute(clean);
-  }
+  }, []);
 
   useEffect(() => {
     const onPop = () => {
@@ -106,10 +114,13 @@ function AdminAppShell() {
 
   useEffect(() => {
     let active = true;
-    apiFetch<{ authenticated: boolean; admin: AdminIdentity }>('/api/admin/auth/me')
+    apiFetch<{ authenticated: boolean; admin: AdminIdentity; idleTimeoutSeconds?: number }>('/api/admin/auth/me')
       .then((res) => {
         if (!active) return;
         if (res.authenticated && res.admin) {
+          if (typeof res.idleTimeoutSeconds === 'number' && res.idleTimeoutSeconds > 0) {
+            setIdleTimeoutMs(res.idleTimeoutSeconds * 1000);
+          }
           setAdmin(res.admin);
           if (window.location.pathname === '/AdminLogin') {
             navigate('/admin');
@@ -134,7 +145,91 @@ function AdminAppShell() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [navigate]);
+
+  const handleLogout = useCallback(
+    async (notice = '') => {
+      if (loggingOutRef.current) return;
+      loggingOutRef.current = true;
+      try {
+        await apiFetch('/api/admin/auth/logout', { method: 'POST' });
+      } catch {
+        // Clear local state regardless
+      } finally {
+        setSessionNotice(notice);
+        setAdmin(null);
+        navigate('/AdminLogin');
+        loggingOutRef.current = false;
+      }
+    },
+    [navigate]
+  );
+
+  useEffect(() => {
+    if (!admin) return;
+
+    const now = Date.now();
+    lastActivityRef.current = now;
+    lastPingRef.current = now;
+    loggingOutRef.current = false;
+
+    const checkAndEnforceIdle = (): boolean => {
+      if (Date.now() - lastActivityRef.current >= idleTimeoutMs) {
+        void handleLogout('Your admin session expired after 10 minutes of inactivity. Please sign in again.');
+        return true;
+      }
+      return false;
+    };
+
+    const onActivity = () => {
+      if (checkAndEnforceIdle()) return;
+      const t = Date.now();
+      lastActivityRef.current = t;
+      if (t - lastPingRef.current >= ACTIVITY_PING_INTERVAL_MS) {
+        lastPingRef.current = t;
+        apiFetch('/api/admin/auth/ping', { method: 'POST' }).catch(() => {
+          // 401 handler dispatches admin-session-expired if session was invalidated
+        });
+      }
+    };
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        checkAndEnforceIdle();
+      }
+    };
+
+    const onSessionExpired = (ev: Event) => {
+      if (loggingOutRef.current) return;
+      const detail = ev instanceof CustomEvent ? String(ev.detail || '') : '';
+      setSessionNotice(detail || 'Your admin session expired after 10 minutes of inactivity. Please sign in again.');
+      setAdmin(null);
+      navigate('/AdminLogin');
+    };
+
+    const events: Array<keyof WindowEventMap> = [
+      'mousemove',
+      'mousedown',
+      'keydown',
+      'scroll',
+      'touchstart',
+      'pointerdown',
+    ];
+    events.forEach((evt) => window.addEventListener(evt, onActivity, { passive: true }));
+    window.addEventListener('focus', checkAndEnforceIdle);
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('admin-session-expired', onSessionExpired);
+
+    const timer = window.setInterval(checkAndEnforceIdle, 5000);
+
+    return () => {
+      events.forEach((evt) => window.removeEventListener(evt, onActivity));
+      window.removeEventListener('focus', checkAndEnforceIdle);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('admin-session-expired', onSessionExpired);
+      window.clearInterval(timer);
+    };
+  }, [admin, idleTimeoutMs, handleLogout, navigate]);
 
   function toggleTheme() {
     const next = theme === 'dark' ? 'light' : 'dark';
@@ -145,16 +240,6 @@ function AdminAppShell() {
     } catch {
       // ignore
     }
-  }
-
-  async function handleLogout() {
-    try {
-      await apiFetch('/api/admin/auth/logout', { method: 'POST' });
-    } catch {
-      // Clear local state regardless
-    }
-    setAdmin(null);
-    navigate('/AdminLogin');
   }
 
   if (!authChecked) {
@@ -170,7 +255,9 @@ function AdminAppShell() {
   if (!admin || route === '/AdminLogin') {
     return (
       <AdminLogin
+        notice={sessionNotice}
         onSuccess={(identity) => {
+          setSessionNotice('');
           setAdmin(identity);
           navigate('/admin');
         }}
@@ -213,7 +300,7 @@ function AdminAppShell() {
               <span>View Public Site</span>
             </span>
           </a>
-          <button type="button" className="adm-nav-btn" onClick={handleLogout} style={{ color: 'var(--bad)' }}>
+          <button type="button" className="adm-nav-btn" onClick={() => void handleLogout()} style={{ color: 'var(--bad)' }}>
             <span className="adm-nav-left">
               <LogOut size={16} />
               <span>Sign Out</span>
