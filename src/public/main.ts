@@ -403,6 +403,7 @@ function renderPortfolio(D: PortfolioPayload) {
         })
         .join('');
     }
+    bindProjectsMasonry(projEl);
   }
 
   // Contact & Social Links
@@ -613,6 +614,71 @@ function bindContactForm() {
       }
     }
   });
+}
+
+let projectsResizeObserver: ResizeObserver | null = null;
+let projectsLayoutRaf = 0;
+
+function bindProjectsMasonry(projEl: HTMLElement) {
+  projectsResizeObserver?.disconnect();
+  cancelAnimationFrame(projectsLayoutRaf);
+
+  const ROW_UNIT = 2;
+  const GAP_PX = 20;
+
+  const layout = () => {
+    const cards = [...projEl.children].filter((el): el is HTMLElement => el instanceof HTMLElement);
+    const colCount = getComputedStyle(projEl).gridTemplateColumns.trim().split(/\s+/).filter(Boolean).length;
+
+    if (colCount <= 1 || cards.length <= 1) {
+      projEl.style.gridAutoRows = '';
+      projEl.style.rowGap = `${GAP_PX}px`;
+      cards.forEach((card) => {
+        if (card.style.gridRowEnd) card.style.gridRowEnd = '';
+      });
+      return;
+    }
+
+    if (projEl.style.gridAutoRows !== `${ROW_UNIT}px`) {
+      projEl.style.gridAutoRows = `${ROW_UNIT}px`;
+    }
+    if (projEl.style.rowGap !== '0px') {
+      projEl.style.rowGap = '0px';
+    }
+
+    cards.forEach((card) => {
+      const height = Math.ceil(card.getBoundingClientRect().height);
+      const span = Math.max(1, Math.ceil((height + GAP_PX) / ROW_UNIT));
+      const nextValue = `span ${span}`;
+      if (card.style.gridRowEnd !== nextValue) {
+        card.style.gridRowEnd = nextValue;
+      }
+    });
+  };
+
+  const schedule = () => {
+    cancelAnimationFrame(projectsLayoutRaf);
+    projectsLayoutRaf = requestAnimationFrame(layout);
+  };
+
+  layout();
+  requestAnimationFrame(layout);
+  document.fonts?.ready.then(schedule);
+
+  projEl.querySelectorAll('img').forEach((img) => {
+    if (!img.complete) {
+      img.addEventListener('load', schedule, { once: true });
+      img.addEventListener('error', schedule, { once: true });
+    }
+  });
+
+  if (typeof ResizeObserver !== 'undefined') {
+    projectsResizeObserver = new ResizeObserver(schedule);
+    projectsResizeObserver.observe(projEl);
+    [...projEl.children].forEach((child) => {
+      if (child instanceof HTMLElement) projectsResizeObserver!.observe(child);
+    });
+  }
 }
 
 function bindMotionAndLabels(introText: string, totalYrs: number, projectsCount: number) {
