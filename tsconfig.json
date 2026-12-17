@@ -11,8 +11,7 @@
     "allowSyntheticDefaultImports": true,
     "resolveJsonModule": true,
     "isolatedModules": true,
-    "noEmit": true,
-    "types": ["node"]
+    "noEmit": true
   },
   "include": ["server.ts", "server/**/*.ts", "api/**/*.ts", "src/**/*.ts", "src/**/*.tsx", "vite.config.ts"]
 }
