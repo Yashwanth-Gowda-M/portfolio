@@ -70,6 +70,7 @@ publicRouter.get('/portfolio', async (_req, res) => {
       socialRes,
       resumeCfgRes,
       siteCfgRes,
+      workProjRes,
     ] = await Promise.all([
       supabase.from('personal_profiles').select('*').eq('is_published', true).order('updated_at', { ascending: false }).limit(1).maybeSingle(),
       supabase.from('professional_summaries').select('*').eq('is_published', true).order('sort_order', { ascending: true }).limit(1).maybeSingle(),
@@ -88,6 +89,7 @@ publicRouter.get('/portfolio', async (_req, res) => {
       supabase.from('social_links').select('*').eq('is_published', true).order('sort_order', { ascending: true }),
       supabase.from('resume_configs').select('*').eq('is_active', true).order('updated_at', { ascending: false }).limit(1).maybeSingle(),
       supabase.from('website_configs').select('*').order('updated_at', { ascending: false }).limit(1).maybeSingle(),
+      supabase.from('work_experience_projects').select('*').eq('is_published', true).order('sort_order', { ascending: true }).order('created_at', { ascending: false }),
     ]);
 
     const errors = [
@@ -140,6 +142,8 @@ publicRouter.get('/portfolio', async (_req, res) => {
       roles: respByExp.get(e.id) || [],
       skills: skillsByExp.get(e.id) || [],
     }));
+    const expById = new Map(experience.map((e) => [e.id, e]));
+    const workProjRows = workProjRes.error ? [] : workProjRes.data || [];
 
     const skillsByCategory: Record<string, string[]> = {};
     const skillsMap = new Map<string, string[]>();
@@ -192,6 +196,21 @@ publicRouter.get('/portfolio', async (_req, res) => {
         : null,
       intro: summaryRes.data?.summary_text || '',
       experience,
+      workProjects: workProjRows.map((wp) => {
+        const linked = wp.experience_id ? expById.get(wp.experience_id) : undefined;
+        return {
+          id: wp.id,
+          experienceId: wp.experience_id || null,
+          role: linked ? linked.role : '',
+          company: linked ? linked.company : '',
+          name: wp.name,
+          version: wp.version || '',
+          status: wp.status || 'Running',
+          points: Array.isArray(wp.description_points)
+            ? wp.description_points.map((pt: unknown) => String(pt || '').trim()).filter(Boolean)
+            : [],
+        };
+      }),
       education: (eduRes.data || []).map((ed) => ({
         id: ed.id,
         level: ed.level,

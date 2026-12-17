@@ -82,6 +82,15 @@ interface CmsState {
     url: string;
     is_published: boolean;
   }>;
+  workProjects?: Array<{
+    id: string;
+    experience_id: string | null;
+    name: string;
+    version: string;
+    status: string;
+    description_points: string[];
+    is_published: boolean;
+  }>;
 }
 
 type CmsTab = 'PROFILE' | 'EXPERIENCE' | 'EDUCATION' | 'CERTS' | 'SKILLS' | 'ACHIEVEMENTS' | 'PROJECTS' | 'CONTACT' | 'IMPORT';
@@ -112,6 +121,15 @@ export function PortfolioCmsPage() {
     is_published: boolean;
     responsibilitiesText: string;
     skillsText: string;
+  } | null>(null);
+  const [workProjForm, setWorkProjForm] = useState<{
+    id?: string;
+    experience_id: string;
+    name: string;
+    version: string;
+    status: string;
+    descriptionPointsText: string;
+    is_published: boolean;
   } | null>(null);
   const [eduForm, setEduForm] = useState<{
     id?: string;
@@ -243,7 +261,7 @@ export function PortfolioCmsPage() {
   }
 
   async function reorderList(
-    table: 'work_experiences' | 'education_records' | 'certifications' | 'skill_categories' | 'achievements' | 'projects' | 'social_links',
+    table: 'work_experiences' | 'work_experience_projects' | 'education_records' | 'certifications' | 'skill_categories' | 'achievements' | 'projects' | 'social_links',
     ids: string[],
     index: number,
     dir: -1 | 1
@@ -464,6 +482,150 @@ export function PortfolioCmsPage() {
                 </div>
               </div>
             ))}
+          </div>
+
+          <hr style={{ border: 0, borderTop: '1px solid var(--line)', margin: '24px 0 18px' }} />
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginBottom: 14 }}>
+            <div>
+              <h3 style={{ fontSize: 17, marginBottom: 2 }}>Work Experience Project Pods</h3>
+              <p className="mono" style={{ fontSize: 12, color: 'var(--mut)' }}>
+                Shown under &quot;$ kubectl get pd deployment/career -n work-experience&quot; (click pod to expand points &amp; version).
+              </p>
+            </div>
+            <button
+              type="button"
+              className="btn"
+              onClick={() =>
+                setWorkProjForm({
+                  experience_id: '',
+                  name: '',
+                  version: '',
+                  status: 'Running',
+                  descriptionPointsText: '',
+                  is_published: true,
+                })
+              }
+            >
+              <Plus size={15} /> Add Project Pod
+            </button>
+          </div>
+
+          {workProjForm && (
+            <form
+              className="card"
+              style={{ marginBottom: 16 }}
+              onSubmit={async (e) => {
+                e.preventDefault();
+                try {
+                  setError('');
+                  await apiFetch('/api/admin/cms/work-project', {
+                    method: 'POST',
+                    body: JSON.stringify({
+                      id: workProjForm.id,
+                      experience_id: workProjForm.experience_id || null,
+                      name: workProjForm.name,
+                      version: workProjForm.version,
+                      status: workProjForm.status || 'Running',
+                      description_points: workProjForm.descriptionPointsText
+                        .split('\n')
+                        .map((s) => s.trim())
+                        .filter(Boolean),
+                      is_published: workProjForm.is_published,
+                    }),
+                  });
+                  setWorkProjForm(null);
+                  setMsg('Work experience project pod saved.');
+                  loadAll();
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : 'Failed to save project pod.');
+                }
+              }}
+            >
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12 }}>
+                <div className="fld">
+                  <label>Pod / Project Name</label>
+                  <input required placeholder="e.g. gemfire-platform-upgrade" value={workProjForm.name} onChange={(e) => setWorkProjForm({ ...workProjForm, name: e.target.value })} />
+                </div>
+                <div className="fld">
+                  <label>Version Worked (comma-separated if multiple)</label>
+                  <input placeholder="e.g. v9.15, v10.1" value={workProjForm.version} onChange={(e) => setWorkProjForm({ ...workProjForm, version: e.target.value })} />
+                </div>
+                <div className="fld">
+                  <label>Status</label>
+                  <input required placeholder="Running or Completed" value={workProjForm.status} onChange={(e) => setWorkProjForm({ ...workProjForm, status: e.target.value })} />
+                </div>
+                <div className="fld">
+                  <label>Linked Role (optional)</label>
+                  <select value={workProjForm.experience_id} onChange={(e) => setWorkProjForm({ ...workProjForm, experience_id: e.target.value })}>
+                    <option value="">General / Unlinked</option>
+                    {cms.experiences.map((ex) => (
+                      <option key={ex.id} value={ex.id}>
+                        {ex.role} · {ex.company}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <div className="fld">
+                <label>Description Points (one per line)</label>
+                <textarea
+                  required
+                  style={{ minHeight: 100 }}
+                  placeholder="Zero-downtime rolling upgrades across production clusters&#10;Automated health checks and backup validation"
+                  value={workProjForm.descriptionPointsText}
+                  onChange={(e) => setWorkProjForm({ ...workProjForm, descriptionPointsText: e.target.value })}
+                />
+              </div>
+              <label style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
+                <input type="checkbox" checked={workProjForm.is_published} onChange={(e) => setWorkProjForm({ ...workProjForm, is_published: e.target.checked })} /> Published
+              </label>
+              <div style={{ display: 'flex', gap: 10 }}>
+                <button type="submit" className="btn ok">Save Project Pod</button>
+                <button type="button" className="btn alt" onClick={() => setWorkProjForm(null)}>Cancel</button>
+              </div>
+            </form>
+          )}
+
+          <div style={{ display: 'grid', gap: 10 }}>
+            {(cms.workProjects || []).map((wp, i, list) => {
+              const linked = wp.experience_id ? cms.experiences.find((ex) => ex.id === wp.experience_id) : undefined;
+              return (
+                <div key={wp.id} className="card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+                  <div>
+                    <strong>{wp.name}</strong>{' '}
+                    {wp.version && <span className="badge ok" style={{ marginRight: 4 }}>{wp.version}</span>}
+                    <span className={`badge ${wp.is_published ? 'ok' : 'warn'}`}>{wp.is_published ? 'Published' : 'Draft'}</span>
+                    <div className="mono" style={{ fontSize: 12, color: 'var(--mut)', marginTop: 2 }}>
+                      Status: {wp.status} {linked ? `· ${linked.role} (${linked.company})` : ''} · {(wp.description_points || []).length} points
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <button type="button" className="btn alt sm" onClick={() => reorderList('work_experience_projects', list.map((x) => x.id), i, -1)}><ArrowUp size={13} /></button>
+                    <button type="button" className="btn alt sm" onClick={() => reorderList('work_experience_projects', list.map((x) => x.id), i, 1)}><ArrowDown size={13} /></button>
+                    <button
+                      type="button"
+                      className="btn alt sm"
+                      onClick={() =>
+                        setWorkProjForm({
+                          id: wp.id,
+                          experience_id: wp.experience_id || '',
+                          name: wp.name,
+                          version: wp.version || '',
+                          status: wp.status || 'Running',
+                          descriptionPointsText: Array.isArray(wp.description_points) ? wp.description_points.join('\n') : '',
+                          is_published: wp.is_published,
+                        })
+                      }
+                    >
+                      Edit
+                    </button>
+                    <button type="button" className="btn bad sm" onClick={() => confirmDelete(`/api/admin/cms/work-project/${wp.id}`, wp.name)}>
+                      <Trash2 size={13} />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </div>
       )}

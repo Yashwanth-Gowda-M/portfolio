@@ -40,6 +40,7 @@ adminCmsRouter.get('/all', async (_req, res) => {
       socialLinks,
       resumeConfigs,
       websiteConfigs,
+      workProjects,
     ] = await Promise.all([
       supabase.from('personal_profiles').select('*').order('updated_at', { ascending: false }),
       supabase.from('professional_summaries').select('*').order('sort_order', { ascending: true }),
@@ -58,6 +59,7 @@ adminCmsRouter.get('/all', async (_req, res) => {
       supabase.from('social_links').select('*').order('sort_order', { ascending: true }),
       supabase.from('resume_configs').select('*').order('updated_at', { ascending: false }),
       supabase.from('website_configs').select('*').order('updated_at', { ascending: false }),
+      supabase.from('work_experience_projects').select('*').order('sort_order', { ascending: true }).order('created_at', { ascending: false }),
     ]);
 
     res.json({
@@ -84,6 +86,7 @@ adminCmsRouter.get('/all', async (_req, res) => {
       socialLinks: socialLinks.data || [],
       resumeConfigs: resumeConfigs.data || [],
       websiteConfigs: websiteConfigs.data || [],
+      workProjects: workProjects.error ? [] : workProjects.data || [],
     });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to load CMS data' });
@@ -250,6 +253,44 @@ adminCmsRouter.post('/experience', async (req, res) => {
 
 adminCmsRouter.delete('/experience/:id', async (req, res) => {
   const { error } = await getSupabaseAdmin().from('work_experiences').delete().eq('id', req.params.id);
+  if (error) return res.status(500).json({ error: error.message });
+  res.json({ ok: true });
+});
+
+// Work Experience Project Pods CRUD
+const workProjectSchema = z.object({
+  id: z.string().uuid().optional(),
+  experience_id: z.string().uuid().nullable().optional().default(null),
+  name: z.string().trim().min(1, 'Pod / project name is required').max(180),
+  version: z.string().trim().max(120).optional().default(''),
+  status: z.string().trim().min(1).max(40).optional().default('Running'),
+  description_points: z.array(z.string().trim().min(1)).default([]),
+  sort_order: z.coerce.number().int().optional().default(0),
+  is_published: z.boolean().optional().default(true),
+});
+
+adminCmsRouter.post('/work-project', async (req, res) => {
+  const parsed = workProjectSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0]?.message });
+  const { id, ...fields } = parsed.data;
+  const supabase = getSupabaseAdmin();
+  const formatWpError = (msg: string) =>
+    /work_experience_projects/i.test(msg) && /does not exist|schema cache/i.test(msg)
+      ? 'Database table "work_experience_projects" does not exist yet. Please run migration 008_work_experience_projects.sql in Supabase.'
+      : msg;
+
+  if (id) {
+    const { error } = await supabase.from('work_experience_projects').update(fields).eq('id', id);
+    if (error) return res.status(500).json({ error: formatWpError(error.message) });
+    return res.json({ ok: true, id });
+  }
+  const { data, error } = await supabase.from('work_experience_projects').insert(fields).select('id').single();
+  if (error) return res.status(500).json({ error: formatWpError(error.message) });
+  res.json({ ok: true, id: data.id });
+});
+
+adminCmsRouter.delete('/work-project/:id', async (req, res) => {
+  const { error } = await getSupabaseAdmin().from('work_experience_projects').delete().eq('id', req.params.id);
   if (error) return res.status(500).json({ error: error.message });
   res.json({ ok: true });
 });
@@ -597,6 +638,7 @@ adminCmsRouter.delete('/social/:id', async (req, res) => {
 const reorderSchema = z.object({
   table: z.enum([
     'work_experiences',
+    'work_experience_projects',
     'education_records',
     'certifications',
     'skill_categories',

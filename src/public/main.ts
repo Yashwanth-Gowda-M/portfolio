@@ -20,6 +20,16 @@ interface PortfolioPayload {
     roles: string[];
     skills: string[];
   }>;
+  workProjects?: Array<{
+    id: string;
+    experienceId: string | null;
+    role: string;
+    company: string;
+    name: string;
+    version: string;
+    status: string;
+    points: string[];
+  }>;
   education: Array<{
     id: string;
     level: string;
@@ -288,6 +298,45 @@ function renderPortfolio(D: PortfolioPayload) {
             )
             .join('') +
           `<div class="mu" style="padding-top:10px"># click a revision to expand responsibilities · total ${totalYrs} years</div>`
+      );
+    }
+  }
+
+  // Work Experience Project Pods
+  const expPodEl = $('#expPodList');
+  if (expPodEl) {
+    const workProjects = D.workProjects || [];
+    if (workProjects.length === 0) {
+      expPodEl.innerHTML = renderEmptyWindow(
+        'kubectl get pd deployment/career -n work-experience',
+        'No work experience project pods published yet.'
+      );
+    } else {
+      const PC = '2.3fr 1.4fr 1.2fr .8fr';
+      expPodEl.innerHTML = W(
+        'kubectl get pd deployment/career -n work-experience',
+        `<div class="tr h" ${cx(PC)}><span>POD</span><span>ROLE</span><span>VERSION</span><span>STATUS</span></div>` +
+          workProjects
+            .map((p) => {
+              const versions = p.version
+                .split(',')
+                .map((v) => v.trim())
+                .filter(Boolean);
+              const isRunning = /running|active/i.test(p.status);
+              const pointsHtml = p.points.length
+                ? `<ul>${p.points.map((pt) => `<li>${E(pt)}</li>`).join('')}</ul>`
+                : '<div class="mu" style="margin-bottom:14px">No description points added yet.</div>';
+              const versionHtml = versions.length
+                ? versions.map((v) => `<span class="pill">${E(v)}</span>`).join('')
+                : '<span class="mu">-</span>';
+              return `<details class="tr"><summary ${cx(PC)}><span class="k">${E(p.name)}</span><span>${E(
+                p.role || '-'
+              )}</span><span class="o">${E(p.version || '-')}</span><span class="${isRunning ? 's' : 'mu'}">${E(
+                p.status || 'Running'
+              )}</span></summary><div class="dd"><div class="dl">Description</div>${pointsHtml}<div class="dl">Version worked</div><div class="sk">${versionHtml}</div></div></details>`;
+            })
+            .join('') +
+          `<div class="mu" style="padding-top:10px"># click a pod to expand description points &amp; version worked · ${workProjects.length} pod${workProjects.length === 1 ? '' : 's'}</div>`
       );
     }
   }
@@ -1175,6 +1224,7 @@ async function boot() {
         profile: null,
         intro: '',
         experience: [],
+        workProjects: [],
         education: [],
         certs: [],
         skills: {},
