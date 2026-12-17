@@ -312,7 +312,11 @@ function renderPortfolio(D: PortfolioPayload) {
         'No work experience project pods published yet.'
       );
     } else {
-      const PC = '2.3fr 1.4fr 1.2fr .8fr';
+      const maxPod = Math.min(34, Math.max(8, ...workProjects.map((p) => p.name.length)));
+      const maxRole = Math.min(38, Math.max(6, ...workProjects.map((p) => (p.role || '-').length)));
+      const maxVer = Math.min(32, Math.max(8, ...workProjects.map((p) => (p.version || '-').length)));
+      const maxStat = Math.min(16, Math.max(9, ...workProjects.map((p) => (p.status || 'Running').length + 3)));
+      const PC = `clamp(8ch, ${maxPod + 3}ch, 300px) ${maxRole}fr ${maxVer}fr ${maxStat}fr`;
       expPodEl.innerHTML = W(
         'kubectl get pd deployment/career -n work-experience',
         `<div class="tr h" ${cx(PC)}><span>POD</span><span>ROLE</span><span>VERSION</span><span>STATUS</span></div>` +
