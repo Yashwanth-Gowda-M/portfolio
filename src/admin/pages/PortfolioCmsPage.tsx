@@ -489,7 +489,7 @@ export function PortfolioCmsPage() {
             <div>
               <h3 style={{ fontSize: 17, marginBottom: 2 }}>Work Experience Project Pods</h3>
               <p className="mono" style={{ fontSize: 12, color: 'var(--mut)' }}>
-                Shown under &quot;$ kubectl get pd deployment/career -n work-experience&quot; (click pod to expand points &amp; version).
+                Shown under &quot;$ kubectl get pods -l app=projects -n work-experience&quot; (click pod to expand points &amp; version).
               </p>
             </div>
             <button

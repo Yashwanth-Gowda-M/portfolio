@@ -284,12 +284,12 @@ function renderPortfolio(D: PortfolioPayload) {
   const expEl = $('#expList');
   if (expEl) {
     if (D.experience.length === 0) {
-      expEl.innerHTML = renderEmptyWindow('kubectl rollout history deployment/career', 'No work experience entries published yet.');
+      expEl.innerHTML = renderEmptyWindow('kubectl rollout history deployment/career -n work-experience', 'No work experience entries published yet.');
     } else {
       const exs = [...D.experience].sort((a, b) => idx(b.from) - idx(a.from));
       const EC = '.4fr 2.6fr 1.2fr .9fr .9fr 1fr .9fr';
       expEl.innerHTML = W(
-        'kubectl rollout history deployment/career',
+        'kubectl rollout history deployment/career -n work-experience',
         `<div class="tr h" ${cx(EC)}><span>REV</span><span>ROLE</span><span>COMPANY</span><span>FROM</span><span>TO</span><span>DURATION</span><span>STATUS</span></div>` +
           exs
             .map(
@@ -308,7 +308,7 @@ function renderPortfolio(D: PortfolioPayload) {
     const workProjects = D.workProjects || [];
     if (workProjects.length === 0) {
       expPodEl.innerHTML = renderEmptyWindow(
-        'kubectl get pd deployment/career -n work-experience',
+        'kubectl get pods -l app=projects -n work-experience',
         'No work experience project pods published yet.'
       );
     } else {
@@ -318,7 +318,7 @@ function renderPortfolio(D: PortfolioPayload) {
       const maxStat = Math.min(16, Math.max(9, ...workProjects.map((p) => (p.status || 'Running').length + 3)));
       const PC = `clamp(8ch, ${maxPod + 3}ch, 300px) ${maxRole}fr ${maxVer}fr ${maxStat}fr`;
       expPodEl.innerHTML = W(
-        'kubectl get pd deployment/career -n work-experience',
+        'kubectl get pods -l app=projects -n work-experience',
         `<div class="tr h" ${cx(PC)}><span>POD</span><span>ROLE</span><span>VERSION</span><span>STATUS</span></div>` +
           workProjects
             .map((p) => {

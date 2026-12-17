@@ -1,5 +1,5 @@
 -- 008_work_experience_projects.sql
--- Work Experience Project Pods (`kubectl get pd deployment/career -n work-experience`)
+-- Work Experience Project Pods (`kubectl get pods -l app=projects -n work-experience`)
 
 CREATE TABLE IF NOT EXISTS public.work_experience_projects (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
