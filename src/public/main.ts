@@ -1,3 +1,5 @@
+import { validateContactEmail } from '../shared/emailValidation';
+
 interface PortfolioPayload {
   configured: boolean;
   error?: string;
@@ -453,7 +455,7 @@ function renderContactForm() {
       `</div>` +
       `<div class="cf-field">` +
       `<label for="cmEmail">Email</label>` +
-      `<input id="cmEmail" name="email" type="email" required maxlength="254" autocomplete="email" placeholder="you@example.com" aria-describedby="cmErrEmail">` +
+      `<input id="cmEmail" name="email" type="email" required maxlength="254" autocomplete="email" placeholder="name@company.com" aria-describedby="cmErrEmail">` +
       `<div class="cf-err" id="cmErrEmail" aria-live="polite"></div>` +
       `</div>` +
       `<div class="cf-field">` +
@@ -519,11 +521,9 @@ function bindContactForm() {
       setFieldError(nameInput, errName, '');
     }
 
-    if (!email) {
-      setFieldError(emailInput, errEmail, 'Email is required.');
-      ok = false;
-    } else if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      setFieldError(emailInput, errEmail, 'Please enter a valid email address.');
+    const emailCheck = validateContactEmail(email);
+    if (!emailCheck.valid) {
+      setFieldError(emailInput, errEmail, emailCheck.error || 'Please enter a valid email address.');
       ok = false;
     } else {
       setFieldError(emailInput, errEmail, '');
@@ -547,6 +547,13 @@ function bindContactForm() {
 
   nameInput.addEventListener('input', () => setFieldError(nameInput, errName, ''));
   emailInput.addEventListener('input', () => setFieldError(emailInput, errEmail, ''));
+  emailInput.addEventListener('blur', () => {
+    if (!emailInput.value.trim()) return;
+    const emailCheck = validateContactEmail(emailInput.value);
+    if (!emailCheck.valid) {
+      setFieldError(emailInput, errEmail, emailCheck.error || 'Please enter a valid email address.');
+    }
+  });
   msgInput.addEventListener('input', () => {
     setFieldError(msgInput, errMsg, '');
     updateCount();

@@ -1,11 +1,57 @@
+import dns from 'node:dns/promises';
 import express, { Router, type NextFunction, type Request, type Response } from 'express';
 import { z } from 'zod';
+import { validateContactEmail } from '../../src/shared/emailValidation.js';
 import { config } from '../config.js';
 import { EmailTemplates, sendResendEmail } from '../email.js';
 import { checkRateLimit, getClientMeta } from '../security.js';
 import { getSupabaseAdmin, isSupabaseConfigured } from '../supabase.js';
 
 export const contactRouter = Router();
+
+async function verifyEmailDomainHasMx(email: string): Promise<{ ok: boolean; error?: string }> {
+  const domain = email.split('@')[1] || '';
+  if (!domain) return { ok: false, error: 'Please enter a valid email address.' };
+
+  const withTimeout = <T,>(promise: Promise<T>, ms = 2500): Promise<T> =>
+    Promise.race([
+      promise,
+      new Promise<T>((_, reject) => {
+        setTimeout(() => reject(Object.assign(new Error('DNS_TIMEOUT'), { code: 'ETIMEOUT' })), ms);
+      }),
+    ]);
+
+  try {
+    const mxRecords = await withTimeout(dns.resolveMx(domain));
+    const hasValidMx = mxRecords.some((rec) => Boolean(rec.exchange && rec.exchange.trim() && rec.exchange.trim() !== '.'));
+    if (!hasValidMx) {
+      return { ok: false, error: 'This email domain does not accept incoming mail.' };
+    }
+    return { ok: true };
+  } catch (err) {
+    const code = (err as { code?: string })?.code || '';
+    if (code === 'ENOTFOUND' || code === 'NXDOMAIN') {
+      return { ok: false, error: 'Email domain does not exist. Please enter a real email address.' };
+    }
+    if (code === 'ENODATA') {
+      try {
+        const aRecords = await withTimeout(dns.resolve4(domain));
+        if (aRecords.length > 0) return { ok: true };
+      } catch {
+        // check IPv6 fallback below
+      }
+      try {
+        const aaaaRecords = await withTimeout(dns.resolve6(domain));
+        if (aaaaRecords.length > 0) return { ok: true };
+      } catch {
+        return { ok: false, error: 'Please enter an email address with a valid mail domain.' };
+      }
+      return { ok: false, error: 'Please enter an email address with a valid mail domain.' };
+    }
+    // Fail open only on transient DNS network/timeout errors so legitimate visitors aren't blocked
+    return { ok: true };
+  }
+}
 
 const contactBodySchema = z
   .object({
@@ -45,12 +91,26 @@ contactRouter.post(
       return res.json({ ok: true });
     }
 
+    const emailCheck = validateContactEmail(parsed.data.email);
+    if (!emailCheck.valid) {
+      return res.status(400).json({
+        error: emailCheck.error || 'Please enter a real email address.',
+      });
+    }
+
     const meta = getClientMeta(req);
     const ip = meta.ipAddress || 'unknown';
     const rate = checkRateLimit(`contact:${ip}`, 3, 10 * 60 * 1000);
     if (!rate.allowed) {
       return res.status(429).json({
         error: 'Too many messages. Please try again later.',
+      });
+    }
+
+    const mxCheck = await verifyEmailDomainHasMx(emailCheck.normalized);
+    if (!mxCheck.ok) {
+      return res.status(400).json({
+        error: mxCheck.error || 'Please enter an email address with a valid mail domain.',
       });
     }
 
@@ -61,7 +121,7 @@ contactRouter.post(
     }
 
     const supabase = getSupabaseAdmin();
-    const visitorEmail = parsed.data.email.toLowerCase();
+    const visitorEmail = emailCheck.normalized;
     const nowMs = Date.now();
     const tenMinutesAgoIso = new Date(nowMs - 10 * 60 * 1000).toISOString();
     const oneHourAgoIso = new Date(nowMs - 60 * 60 * 1000).toISOString();
