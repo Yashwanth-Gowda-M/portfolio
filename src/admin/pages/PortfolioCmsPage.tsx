@@ -50,6 +50,7 @@ interface CmsState {
   achievements: Array<{
     id: string;
     title: string;
+    completions?: string;
     description: string;
     image_url: string;
     proof_url: string;
@@ -139,6 +140,7 @@ export function PortfolioCmsPage() {
   const [achForm, setAchForm] = useState<{
     id?: string;
     title: string;
+    completions: string;
     description: string;
     image_url: string;
     proof_url: string;
@@ -664,7 +666,7 @@ export function PortfolioCmsPage() {
             type="button"
             className="btn"
             style={{ marginBottom: 14 }}
-            onClick={() => setAchForm({ title: '', description: '', image_url: '', proof_url: '', is_published: true })}
+            onClick={() => setAchForm({ title: '', completions: '1/1', description: '', image_url: '', proof_url: '', is_published: true })}
           >
             <Plus size={15} /> Add Achievement
           </button>
@@ -674,13 +676,21 @@ export function PortfolioCmsPage() {
               style={{ marginBottom: 16 }}
               onSubmit={async (e) => {
                 e.preventDefault();
-                await apiFetch('/api/admin/cms/achievement', { method: 'POST', body: JSON.stringify(achForm) });
-                setAchForm(null);
-                setMsg('Achievement saved.');
-                loadAll();
+                try {
+                  setError('');
+                  await apiFetch('/api/admin/cms/achievement', { method: 'POST', body: JSON.stringify(achForm) });
+                  setAchForm(null);
+                  setMsg('Achievement saved.');
+                  loadAll();
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : 'Failed to save achievement.');
+                }
               }}
             >
-              <div className="fld"><label>Title</label><input required value={achForm.title} onChange={(e) => setAchForm({ ...achForm, title: e.target.value })} /></div>
+              <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 10 }}>
+                <div className="fld"><label>Title</label><input required value={achForm.title} onChange={(e) => setAchForm({ ...achForm, title: e.target.value })} /></div>
+                <div className="fld"><label>Completions (e.g. 1/1, 5/5)</label><input required maxLength={32} placeholder="1/1" value={achForm.completions} onChange={(e) => setAchForm({ ...achForm, completions: e.target.value })} /></div>
+              </div>
               <div className="fld"><label>Description</label><textarea required value={achForm.description} onChange={(e) => setAchForm({ ...achForm, description: e.target.value })} /></div>
               <div className="fld">
                 <label>Image URL or Upload to Supabase Storage</label>
@@ -713,13 +723,14 @@ export function PortfolioCmsPage() {
               <div key={a.id} className="card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
                 <div>
                   <strong>{a.title}</strong>{' '}
+                  <span className="badge ok" style={{ marginRight: 4 }}>{a.completions || '1/1'}</span>
                   <span className={`badge ${a.is_published ? 'ok' : 'warn'}`}>{a.is_published ? 'Published' : 'Draft'}</span>
                   <div style={{ fontSize: 13, color: 'var(--mut)' }}>{a.description}</div>
                 </div>
                 <div style={{ display: 'flex', gap: 6 }}>
                   <button type="button" className="btn alt sm" onClick={() => reorderList('achievements', cms.achievements.map((x) => x.id), i, -1)}><ArrowUp size={13} /></button>
                   <button type="button" className="btn alt sm" onClick={() => reorderList('achievements', cms.achievements.map((x) => x.id), i, 1)}><ArrowDown size={13} /></button>
-                  <button type="button" className="btn alt sm" onClick={() => setAchForm(a)}>Edit</button>
+                  <button type="button" className="btn alt sm" onClick={() => setAchForm({ ...a, completions: a.completions || '1/1' })}>Edit</button>
                   <button type="button" className="btn bad sm" onClick={() => confirmDelete(`/api/admin/cms/achievement/${a.id}`, a.title)}><Trash2 size={13} /></button>
                 </div>
               </div>

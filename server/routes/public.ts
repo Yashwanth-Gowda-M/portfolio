@@ -211,6 +211,7 @@ publicRouter.get('/portfolio', async (_req, res) => {
       achievements: (achRes.data || []).map((a) => ({
         id: a.id,
         title: a.title,
+        completions: typeof a.completions === 'string' && a.completions.trim() ? a.completions.trim() : '1/1',
         desc: a.description,
         img: a.image_url || '',
         url: a.proof_url || '',

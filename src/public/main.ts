@@ -39,6 +39,7 @@ interface PortfolioPayload {
   achievements: Array<{
     id: string;
     title: string;
+    completions?: string;
     desc: string;
     img: string;
     url: string;
@@ -377,7 +378,7 @@ function renderPortfolio(D: PortfolioPayload) {
               const proofEl = imgHref
                 ? `<a href="${E(imgHref)}" target="_blank" rel="noopener noreferrer"><img class="mi" src="${E(imgHref)}" alt=""></a>`
                 : lk(a.url, 'open');
-              return `<div class="tr" ${cx(AC)}><span class="k">${E(a.title)}</span><span class="s">1/1</span><span class="mu">${E(a.desc)}</span><span>${proofEl}</span></div>`;
+              return `<div class="tr" ${cx(AC)}><span class="k">${E(a.title)}</span><span class="s">${E(a.completions || '1/1')}</span><span class="mu">${E(a.desc)}</span><span>${proofEl}</span></div>`;
             })
             .join('')
       );

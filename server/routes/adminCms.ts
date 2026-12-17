@@ -382,6 +382,7 @@ adminCmsRouter.delete('/skill-category/:id', async (req, res) => {
 const achSchema = z.object({
   id: z.string().uuid().optional(),
   title: z.string().trim().min(1).max(200),
+  completions: z.string().trim().min(1, 'Completions value is required').max(32).optional().default('1/1'),
   description: z.string().trim().min(1).max(2000),
   image_url: z.string().trim().max(500).optional().default(''),
   proof_url: z.string().trim().max(500).optional().default(''),
@@ -399,13 +400,18 @@ adminCmsRouter.post('/achievement', async (req, res) => {
     proof_url: sanitizeExternalUrl(fields.proof_url),
   };
   const supabase = getSupabaseAdmin();
+  const formatAchError = (msg: string) =>
+    /completions/i.test(msg) && /does not exist|schema cache/i.test(msg)
+      ? 'Database table "achievements" is missing the "completions" column. Please run migration 007_achievements_completions.sql in Supabase.'
+      : msg;
+
   if (id) {
     const { error } = await supabase.from('achievements').update(payload).eq('id', id);
-    if (error) return res.status(500).json({ error: error.message });
+    if (error) return res.status(500).json({ error: formatAchError(error.message) });
     return res.json({ ok: true, id });
   }
   const { data, error } = await supabase.from('achievements').insert(payload).select('id').single();
-  if (error) return res.status(500).json({ error: error.message });
+  if (error) return res.status(500).json({ error: formatAchError(error.message) });
   res.json({ ok: true, id: data.id });
 });
 
