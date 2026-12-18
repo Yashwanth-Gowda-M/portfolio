@@ -887,6 +887,7 @@ function buildPDF(D: PortfolioPayload) {
   const A = (s: string) =>
     String(s)
       .replace(/[–—]/g, '-')
+      .replace(/[×]/g, 'x')
       .replace(/[‘’]/g, "'")
       .replace(/[“”]/g, '"')
       .replace(/[^\x20-\x7E]/g, '')
@@ -955,13 +956,46 @@ function buildPDF(D: PortfolioPayload) {
       if (e.skills.length) ln(`Technologies: ${e.skills.join(', ')}`, 0, 10, 0, 0, 6);
     });
   }
-  if (show('projects') && D.projects.length) {
+  const resumeWorkProjects = D.workProjects || [];
+  if (show('projects') && (resumeWorkProjects.length || D.projects.length)) {
     hd('PROJECTS');
-    D.projects.forEach((p) => {
-      ln(p.title, 1, 10.5);
-      ln(p.desc);
-      if (p.tech.length) ln(`Technologies: ${p.tech.join(', ')}`, 0, 10, 0, 0, 6);
-    });
+    if (resumeWorkProjects.length) {
+      resumeWorkProjects.forEach((wp) => {
+        const rolePart = wp.role ? `${wp.role}${wp.company ? `, ${wp.company}` : ''}` : '';
+        ln(rolePart ? `${wp.name} | ${rolePart}` : wp.name, 1, 10.5);
+        const overviewItems = Array.isArray(wp.overview) ? wp.overview.filter((item) => item?.key && item?.value) : [];
+        const hasVersionInOverview = overviewItems.some((item) => /version/i.test(item.key));
+        if (wp.version && !hasVersionInOverview) {
+          ln(`Versions: ${wp.version}`, 0, 9.5, 0, 0, 2);
+        }
+        if (overviewItems.length) {
+          const groups: Array<{ name: string; rows: Array<{ key: string; value: string }> }> = [];
+          const byGroup = new Map<string, Array<{ key: string; value: string }>>();
+          for (const item of overviewItems) {
+            const gName = (item.group || 'Overview').trim().replace(/:+$/, '') || 'Overview';
+            let bucket = byGroup.get(gName);
+            if (!bucket) {
+              bucket = [];
+              byGroup.set(gName, bucket);
+              groups.push({ name: gName, rows: bucket });
+            }
+            bucket.push({ key: item.key.trim().replace(/:+$/, ''), value: item.value.trim() });
+          }
+          groups.forEach((grp) => {
+            const summary = grp.rows.map((r) => `${r.key}: ${r.value}`).join(' | ');
+            ln(`${grp.name}: ${summary}`, 0, 9.5, 0, 0, 2);
+          });
+        }
+        wp.points.forEach((pt) => ln(pt, 0, 10, 14, 1));
+        y -= 4;
+      });
+    } else {
+      D.projects.forEach((p) => {
+        ln(p.title, 1, 10.5);
+        ln(p.desc);
+        if (p.tech.length) ln(`Technologies: ${p.tech.join(', ')}`, 0, 10, 0, 0, 6);
+      });
+    }
   }
   if (show('education') && D.education.length) {
     hd('EDUCATION');
