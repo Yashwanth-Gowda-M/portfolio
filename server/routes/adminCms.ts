@@ -267,11 +267,12 @@ const workProjectSchema = z.object({
   overview_items: z
     .array(
       z.object({
+        group: z.string().trim().max(80).optional().default('Overview'),
         key: z.string().trim().min(1, 'Overview key is required').max(100),
         value: z.string().trim().min(1, 'Overview value is required').max(500),
       })
     )
-    .max(30)
+    .max(60)
     .optional()
     .default([]),
   description_points: z.array(z.string().trim().min(1)).default([]),

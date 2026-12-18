@@ -28,7 +28,13 @@ async function bootstrap() {
       try {
         const rawHtml = await fs.readFile(path.join(rootDir, 'admin-app.html'), 'utf-8');
         const transformed = await vite.transformIndexHtml(req.originalUrl, rawHtml);
-        res.status(200).set({ 'Content-Type': 'text/html' }).end(transformed);
+        res
+          .status(200)
+          .set({
+            'Content-Type': 'text/html',
+            'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
+          })
+          .end(transformed);
       } catch (err) {
         next(err);
       }
@@ -38,7 +44,13 @@ async function bootstrap() {
       try {
         const rawHtml = await fs.readFile(path.join(rootDir, 'index.html'), 'utf-8');
         const transformed = await vite.transformIndexHtml(req.originalUrl, rawHtml);
-        res.status(200).set({ 'Content-Type': 'text/html' }).end(transformed);
+        res
+          .status(200)
+          .set({
+            'Content-Type': 'text/html',
+            'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
+          })
+          .end(transformed);
       } catch (err) {
         next(err);
       }
@@ -47,10 +59,12 @@ async function bootstrap() {
     app.use(express.static(distPublicDir, { index: false }));
 
     app.get(['/AdminLogin', /^\/admin(\/.*)?$/], (_req, res) => {
+      res.set('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
       res.sendFile(path.join(distPublicDir, 'admin-app.html'));
     });
 
     app.get('/{*splat}', (_req, res) => {
+      res.set('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
       res.sendFile(path.join(distPublicDir, 'index.html'));
     });
   }

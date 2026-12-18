@@ -28,7 +28,7 @@ interface PortfolioPayload {
     name: string;
     version: string;
     status: string;
-    overview?: Array<{ key: string; value: string }>;
+    overview?: Array<{ group?: string; key: string; value: string }>;
     points: string[];
   }>;
   education: Array<{
@@ -334,12 +334,6 @@ function renderPortfolio(D: PortfolioPayload) {
               const customOverview = Array.isArray(p.overview)
                 ? p.overview.filter((item) => item && item.key && item.value)
                 : [];
-              const overviewRows = customOverview.length
-                ? customOverview
-                : [
-                    ...(p.role ? [{ key: 'Role', value: p.role }] : []),
-                    ...(p.version ? [{ key: 'Versions', value: p.version }] : []),
-                  ];
               const topMetaHtml = [
                 { key: 'Name', value: podSlug, cls: '' },
                 { key: 'Namespace', value: 'work-experience', cls: '' },
@@ -352,16 +346,37 @@ function renderPortfolio(D: PortfolioPayload) {
                     }">${E(row.value)}</span></div>`
                 )
                 .join('');
-              const overviewHtml = overviewRows.length
-                ? `<div class="pod-sec"><div class="pod-sec-h">Overview:</div><div class="pod-indent">${overviewRows
-                    .map(
-                      (row) =>
-                        `<div class="pod-kv"><span class="pod-k">${E(
-                          formatKey(row.key)
-                        )}</span><span class="pod-v">${E(row.value)}</span></div>`
-                    )
-                    .join('')}</div></div>`
-                : '';
+              const groupedOverview: Array<{ name: string; rows: Array<{ key: string; value: string }> }> = [];
+              const groupMap = new Map<string, Array<{ key: string; value: string }>>();
+              const sourceRows = customOverview.length
+                ? customOverview
+                : [
+                    ...(p.role ? [{ group: 'Overview', key: 'Role', value: p.role }] : []),
+                    ...(p.version ? [{ group: 'Overview', key: 'Versions', value: p.version }] : []),
+                  ];
+              for (const row of sourceRows) {
+                const groupName = (row.group || 'Overview').trim().replace(/:+$/, '') || 'Overview';
+                let bucket = groupMap.get(groupName);
+                if (!bucket) {
+                  bucket = [];
+                  groupMap.set(groupName, bucket);
+                  groupedOverview.push({ name: groupName, rows: bucket });
+                }
+                bucket.push({ key: row.key, value: row.value });
+              }
+              const overviewHtml = groupedOverview
+                .map(
+                  (grp) =>
+                    `<div class="pod-sec"><div class="pod-sec-h">${E(formatKey(grp.name))}</div><div class="pod-indent">${grp.rows
+                      .map(
+                        (row) =>
+                          `<div class="pod-kv"><span class="pod-k">${E(
+                            formatKey(row.key)
+                          )}</span><span class="pod-v">${E(row.value)}</span></div>`
+                      )
+                      .join('')}</div></div>`
+                )
+                .join('');
               const eventsHtml = p.points.length
                 ? `<div class="pod-sec"><div class="pod-sec-h">Events:</div><div class="pod-ev-tbl"><div class="pod-ev-r h"><span>Type</span><span>Message</span></div><div class="pod-ev-r d"><span>----</span><span>-------</span></div>${p.points
                     .map(

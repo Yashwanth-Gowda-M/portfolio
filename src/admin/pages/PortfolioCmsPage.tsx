@@ -88,7 +88,7 @@ interface CmsState {
     name: string;
     version: string;
     status: string;
-    overview_items?: Array<{ key: string; value: string }>;
+    overview_items?: Array<{ group?: string; key: string; value: string }>;
     description_points: string[];
     is_published: boolean;
   }>;
@@ -129,7 +129,7 @@ export function PortfolioCmsPage() {
     name: string;
     version: string;
     status: string;
-    overviewItems: Array<{ key: string; value: string }>;
+    overviewGroups: Array<{ name: string; items: Array<{ key: string; value: string }> }>;
     descriptionPointsText: string;
     is_published: boolean;
   } | null>(null);
@@ -503,7 +503,7 @@ export function PortfolioCmsPage() {
                   name: '',
                   version: '',
                   status: 'Running',
-                  overviewItems: [{ key: '', value: '' }],
+                  overviewGroups: [{ name: 'Overview', items: [{ key: '', value: '' }] }],
                   descriptionPointsText: '',
                   is_published: true,
                 })
@@ -529,9 +529,16 @@ export function PortfolioCmsPage() {
                       name: workProjForm.name,
                       version: workProjForm.version,
                       status: workProjForm.status || 'Running',
-                      overview_items: workProjForm.overviewItems
-                        .map((row) => ({ key: row.key.trim(), value: row.value.trim() }))
-                        .filter((row) => row.key && row.value),
+                      overview_items: workProjForm.overviewGroups.flatMap((grp) => {
+                        const groupName = grp.name.trim().replace(/:+$/, '') || 'Overview';
+                        return grp.items
+                          .map((row) => ({
+                            group: groupName,
+                            key: row.key.trim(),
+                            value: row.value.trim(),
+                          }))
+                          .filter((row) => row.key && row.value);
+                      }),
                       description_points: workProjForm.descriptionPointsText
                         .split('\n')
                         .map((s) => s.trim())
@@ -573,88 +580,209 @@ export function PortfolioCmsPage() {
                 </div>
               </div>
               <div className="fld" style={{ padding: 12, border: '1px dashed var(--line)', borderRadius: 8, marginBottom: 12 }}>
-                <label>Project Overview — Key / Value Pairs (shown in Overview section of describe pod)</label>
-                {workProjForm.overviewItems.map((row, idx) => {
-                  const hasPartial = Boolean(row.key.trim() || row.value.trim());
-                  return (
-                    <div key={idx} style={{ display: 'grid', gridTemplateColumns: 'minmax(140px, 1fr) minmax(200px, 1.8fr) auto auto auto', gap: 8, marginBottom: 6 }}>
-                      <input
-                        placeholder="Key (e.g. Domain, Technology)"
-                        required={hasPartial}
-                        maxLength={100}
-                        value={row.key}
-                        onChange={(e) => {
-                          const next = workProjForm.overviewItems.map((item, j) => (j === idx ? { ...item, key: e.target.value } : item));
-                          setWorkProjForm({ ...workProjForm, overviewItems: next });
-                        }}
-                      />
-                      <input
-                        placeholder="Value (e.g. Enterprise Platform Ops)"
-                        required={hasPartial}
-                        maxLength={500}
-                        value={row.value}
-                        onChange={(e) => {
-                          const next = workProjForm.overviewItems.map((item, j) => (j === idx ? { ...item, value: e.target.value } : item));
-                          setWorkProjForm({ ...workProjForm, overviewItems: next });
-                        }}
-                      />
-                      <button
-                        type="button"
-                        className="btn alt sm"
-                        disabled={idx === 0}
-                        title="Move up"
-                        onClick={() => {
-                          if (idx === 0) return;
-                          const next = [...workProjForm.overviewItems];
-                          [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
-                          setWorkProjForm({ ...workProjForm, overviewItems: next });
+                <label>Describe Pod Sections &amp; Key / Value Pairs (e.g. Overview, Infrastructure, Security)</label>
+                <div style={{ display: 'grid', gap: 12, marginTop: 6 }}>
+                  {workProjForm.overviewGroups.map((grp, gIdx) => {
+                    const totalItems = workProjForm.overviewGroups.reduce((sum, g) => sum + g.items.length, 0);
+                    const hasAnyValue = grp.items.some((r) => Boolean(r.key.trim() || r.value.trim()));
+                    return (
+                      <div
+                        key={gIdx}
+                        style={{
+                          padding: 10,
+                          border: '1px solid var(--line)',
+                          borderRadius: 8,
+                          background: 'rgba(125,145,190,.04)',
                         }}
                       >
-                        <ArrowUp size={13} />
-                      </button>
-                      <button
-                        type="button"
-                        className="btn alt sm"
-                        disabled={idx === workProjForm.overviewItems.length - 1}
-                        title="Move down"
-                        onClick={() => {
-                          if (idx >= workProjForm.overviewItems.length - 1) return;
-                          const next = [...workProjForm.overviewItems];
-                          [next[idx + 1], next[idx]] = [next[idx], next[idx + 1]];
-                          setWorkProjForm({ ...workProjForm, overviewItems: next });
-                        }}
-                      >
-                        <ArrowDown size={13} />
-                      </button>
-                      <button
-                        type="button"
-                        className="btn bad sm"
-                        title="Remove field"
-                        onClick={() =>
-                          setWorkProjForm({
-                            ...workProjForm,
-                            overviewItems: workProjForm.overviewItems.filter((_, j) => j !== idx),
-                          })
-                        }
-                      >
-                        ✕
-                      </button>
-                    </div>
-                  );
-                })}
+                        <div style={{ display: 'grid', gridTemplateColumns: 'minmax(180px, 1fr) auto auto auto', gap: 8, marginBottom: 10, alignItems: 'center' }}>
+                          <input
+                            placeholder="Group Name (e.g. Overview, Data_Management, Security)"
+                            required={hasAnyValue}
+                            maxLength={80}
+                            value={grp.name}
+                            onChange={(e) => {
+                              const next = workProjForm.overviewGroups.map((item, j) =>
+                                j === gIdx ? { ...item, name: e.target.value } : item
+                              );
+                              setWorkProjForm({ ...workProjForm, overviewGroups: next });
+                            }}
+                          />
+                          <button
+                            type="button"
+                            className="btn alt sm"
+                            disabled={gIdx === 0}
+                            title="Move group up"
+                            onClick={() => {
+                              if (gIdx === 0) return;
+                              const next = [...workProjForm.overviewGroups];
+                              [next[gIdx - 1], next[gIdx]] = [next[gIdx], next[gIdx - 1]];
+                              setWorkProjForm({ ...workProjForm, overviewGroups: next });
+                            }}
+                          >
+                            <ArrowUp size={13} />
+                          </button>
+                          <button
+                            type="button"
+                            className="btn alt sm"
+                            disabled={gIdx === workProjForm.overviewGroups.length - 1}
+                            title="Move group down"
+                            onClick={() => {
+                              if (gIdx >= workProjForm.overviewGroups.length - 1) return;
+                              const next = [...workProjForm.overviewGroups];
+                              [next[gIdx + 1], next[gIdx]] = [next[gIdx], next[gIdx + 1]];
+                              setWorkProjForm({ ...workProjForm, overviewGroups: next });
+                            }}
+                          >
+                            <ArrowDown size={13} />
+                          </button>
+                          <button
+                            type="button"
+                            className="btn bad sm"
+                            title="Remove group"
+                            onClick={() => {
+                              const next = workProjForm.overviewGroups.filter((_, j) => j !== gIdx);
+                              setWorkProjForm({
+                                ...workProjForm,
+                                overviewGroups: next.length ? next : [{ name: 'Overview', items: [{ key: '', value: '' }] }],
+                              });
+                            }}
+                          >
+                            ✕
+                          </button>
+                        </div>
+
+                        {grp.items.map((row, idx) => {
+                          const hasPartial = Boolean(row.key.trim() || row.value.trim());
+                          return (
+                            <div
+                              key={idx}
+                              style={{
+                                display: 'grid',
+                                gridTemplateColumns: 'minmax(140px, 1fr) minmax(200px, 1.8fr) auto auto auto',
+                                gap: 8,
+                                marginBottom: 6,
+                              }}
+                            >
+                              <input
+                                placeholder="Key (e.g. Server_OS)"
+                                required={hasPartial}
+                                maxLength={100}
+                                value={row.key}
+                                onChange={(e) => {
+                                  const next = workProjForm.overviewGroups.map((g, j) =>
+                                    j === gIdx
+                                      ? {
+                                          ...g,
+                                          items: g.items.map((it, k) => (k === idx ? { ...it, key: e.target.value } : it)),
+                                        }
+                                      : g
+                                  );
+                                  setWorkProjForm({ ...workProjForm, overviewGroups: next });
+                                }}
+                              />
+                              <input
+                                placeholder="Value (e.g. RHEL 8, 9)"
+                                required={hasPartial}
+                                maxLength={500}
+                                value={row.value}
+                                onChange={(e) => {
+                                  const next = workProjForm.overviewGroups.map((g, j) =>
+                                    j === gIdx
+                                      ? {
+                                          ...g,
+                                          items: g.items.map((it, k) => (k === idx ? { ...it, value: e.target.value } : it)),
+                                        }
+                                      : g
+                                  );
+                                  setWorkProjForm({ ...workProjForm, overviewGroups: next });
+                                }}
+                              />
+                              <button
+                                type="button"
+                                className="btn alt sm"
+                                disabled={idx === 0}
+                                title="Move field up"
+                                onClick={() => {
+                                  if (idx === 0) return;
+                                  const next = workProjForm.overviewGroups.map((g, j) => {
+                                    if (j !== gIdx) return g;
+                                    const items = [...g.items];
+                                    [items[idx - 1], items[idx]] = [items[idx], items[idx - 1]];
+                                    return { ...g, items };
+                                  });
+                                  setWorkProjForm({ ...workProjForm, overviewGroups: next });
+                                }}
+                              >
+                                <ArrowUp size={13} />
+                              </button>
+                              <button
+                                type="button"
+                                className="btn alt sm"
+                                disabled={idx === grp.items.length - 1}
+                                title="Move field down"
+                                onClick={() => {
+                                  if (idx >= grp.items.length - 1) return;
+                                  const next = workProjForm.overviewGroups.map((g, j) => {
+                                    if (j !== gIdx) return g;
+                                    const items = [...g.items];
+                                    [items[idx + 1], items[idx]] = [items[idx], items[idx + 1]];
+                                    return { ...g, items };
+                                  });
+                                  setWorkProjForm({ ...workProjForm, overviewGroups: next });
+                                }}
+                              >
+                                <ArrowDown size={13} />
+                              </button>
+                              <button
+                                type="button"
+                                className="btn bad sm"
+                                title="Remove field"
+                                onClick={() => {
+                                  const next = workProjForm.overviewGroups.map((g, j) => {
+                                    if (j !== gIdx) return g;
+                                    const items = g.items.filter((_, k) => k !== idx);
+                                    return { ...g, items: items.length ? items : [{ key: '', value: '' }] };
+                                  });
+                                  setWorkProjForm({ ...workProjForm, overviewGroups: next });
+                                }}
+                              >
+                                ✕
+                              </button>
+                            </div>
+                          );
+                        })}
+
+                        <button
+                          type="button"
+                          className="btn alt sm"
+                          style={{ width: 'fit-content', marginTop: 4 }}
+                          disabled={totalItems >= 60}
+                          onClick={() => {
+                            const next = workProjForm.overviewGroups.map((g, j) =>
+                              j === gIdx ? { ...g, items: [...g.items, { key: '', value: '' }] } : g
+                            );
+                            setWorkProjForm({ ...workProjForm, overviewGroups: next });
+                          }}
+                        >
+                          + Add Key / Value Pair
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
                 <button
                   type="button"
                   className="btn alt sm"
-                  style={{ width: 'fit-content' }}
-                  disabled={workProjForm.overviewItems.length >= 30}
+                  style={{ width: 'fit-content', marginTop: 10 }}
                   onClick={() =>
                     setWorkProjForm({
                       ...workProjForm,
-                      overviewItems: [...workProjForm.overviewItems, { key: '', value: '' }],
+                      overviewGroups: [...workProjForm.overviewGroups, { name: '', items: [{ key: '', value: '' }] }],
                     })
                   }
                 >
-                  + Add Key / Value Pair
+                  + Add Group
                 </button>
               </div>
               <div className="fld">
@@ -680,6 +808,7 @@ export function PortfolioCmsPage() {
           <div style={{ display: 'grid', gap: 10 }}>
             {(cms.workProjects || []).map((wp, i, list) => {
               const linked = wp.experience_id ? cms.experiences.find((ex) => ex.id === wp.experience_id) : undefined;
+              const groupNames = new Set((wp.overview_items || []).map((it) => (it.group || 'Overview').trim() || 'Overview'));
               return (
                 <div key={wp.id} className="card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
                   <div>
@@ -687,7 +816,7 @@ export function PortfolioCmsPage() {
                     {wp.version && <span className="badge ok" style={{ marginRight: 4 }}>{wp.version}</span>}
                     <span className={`badge ${wp.is_published ? 'ok' : 'warn'}`}>{wp.is_published ? 'Published' : 'Draft'}</span>
                     <div className="mono" style={{ fontSize: 12, color: 'var(--mut)', marginTop: 2 }}>
-                      Status: {wp.status} {linked ? `· ${linked.role} (${linked.company})` : ''} · {(wp.overview_items || []).length} overview fields · {(wp.description_points || []).length} events
+                      Status: {wp.status} {linked ? `· ${linked.role} (${linked.company})` : ''} · {groupNames.size} group{groupNames.size === 1 ? '' : 's'} · {(wp.overview_items || []).length} fields · {(wp.description_points || []).length} events
                     </div>
                   </div>
                   <div style={{ display: 'flex', gap: 6 }}>
@@ -696,21 +825,31 @@ export function PortfolioCmsPage() {
                     <button
                       type="button"
                       className="btn alt sm"
-                      onClick={() =>
+                      onClick={() => {
+                        const raw = Array.isArray(wp.overview_items) ? wp.overview_items : [];
+                        const groups: Array<{ name: string; items: Array<{ key: string; value: string }> }> = [];
+                        const byName = new Map<string, { name: string; items: Array<{ key: string; value: string }> }>();
+                        for (const item of raw) {
+                          const groupName = (item.group || 'Overview').trim().replace(/:+$/, '') || 'Overview';
+                          let bucket = byName.get(groupName);
+                          if (!bucket) {
+                            bucket = { name: groupName, items: [] };
+                            byName.set(groupName, bucket);
+                            groups.push(bucket);
+                          }
+                          bucket.items.push({ key: item.key || '', value: item.value || '' });
+                        }
                         setWorkProjForm({
                           id: wp.id,
                           experience_id: wp.experience_id || '',
                           name: wp.name,
                           version: wp.version || '',
                           status: wp.status || 'Running',
-                          overviewItems:
-                            Array.isArray(wp.overview_items) && wp.overview_items.length > 0
-                              ? wp.overview_items.map((item) => ({ key: item.key || '', value: item.value || '' }))
-                              : [{ key: '', value: '' }],
+                          overviewGroups: groups.length > 0 ? groups : [{ name: 'Overview', items: [{ key: '', value: '' }] }],
                           descriptionPointsText: Array.isArray(wp.description_points) ? wp.description_points.join('\n') : '',
                           is_published: wp.is_published,
-                        })
-                      }
+                        });
+                      }}
                     >
                       Edit
                     </button>

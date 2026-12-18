@@ -209,12 +209,14 @@ publicRouter.get('/portfolio', async (_req, res) => {
           overview: Array.isArray(wp.overview_items)
             ? wp.overview_items
                 .map((item: unknown) => {
-                  const rec = item && typeof item === 'object' ? (item as { key?: unknown; value?: unknown }) : null;
+                  const rec = item && typeof item === 'object' ? (item as { group?: unknown; key?: unknown; value?: unknown }) : null;
+                  const rawGroup = typeof rec?.group === 'string' ? rec.group.trim().replace(/:+$/, '') : '';
+                  const group = rawGroup || 'Overview';
                   const key = typeof rec?.key === 'string' ? rec.key.trim() : '';
                   const value = typeof rec?.value === 'string' ? rec.value.trim() : '';
-                  return key && value ? { key, value } : null;
+                  return key && value ? { group, key, value } : null;
                 })
-                .filter((x: { key: string; value: string } | null): x is { key: string; value: string } => Boolean(x))
+                .filter((x: { group: string; key: string; value: string } | null): x is { group: string; key: string; value: string } => Boolean(x))
             : [],
           points: Array.isArray(wp.description_points)
             ? wp.description_points.map((pt: unknown) => String(pt || '').trim()).filter(Boolean)
