@@ -307,7 +307,7 @@ export function PortfolioCmsPage() {
             ['CERTS', `Certifications (${cms?.certs.length || 0})`],
             ['SKILLS', `Skills (${cms?.skillCategories.length || 0})`],
             ['ACHIEVEMENTS', `Achievements (${cms?.achievements.length || 0})`],
-            ['PROJECTS', `Projects (${cms?.projects.length || 0})`],
+            ['PROJECTS', `Hobby Projects (${cms?.projects.length || 0})`],
             ['CONTACT', 'Contact & Social'],
             ['IMPORT', 'Legacy Import'],
           ] as Array<[CmsTab, string]>
@@ -1154,7 +1154,7 @@ export function PortfolioCmsPage() {
               })
             }
           >
-            <Plus size={15} /> Add Project
+            <Plus size={15} /> Add Hobby Project
           </button>
           {projForm && (
             <form
@@ -1176,7 +1176,7 @@ export function PortfolioCmsPage() {
                   }),
                 });
                 setProjForm(null);
-                setMsg('Project saved.');
+                setMsg('Hobby project saved.');
                 loadAll();
               }}
             >
@@ -1227,7 +1227,7 @@ export function PortfolioCmsPage() {
               </div>
               <label style={{ display: 'flex', gap: 8, marginBottom: 12 }}><input type="checkbox" checked={projForm.is_published} onChange={(e) => setProjForm({ ...projForm, is_published: e.target.checked })} /> Published</label>
               <div style={{ display: 'flex', gap: 10 }}>
-                <button type="submit" className="btn ok">Save Project</button>
+                <button type="submit" className="btn ok">Save Hobby Project</button>
                 <button type="button" className="btn alt" onClick={() => setProjForm(null)}>Cancel</button>
               </div>
             </form>
