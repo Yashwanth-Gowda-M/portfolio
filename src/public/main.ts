@@ -28,6 +28,7 @@ interface PortfolioPayload {
     name: string;
     version: string;
     status: string;
+    overview?: Array<{ key: string; value: string }>;
     points: string[];
   }>;
   education: Array<{
@@ -322,25 +323,65 @@ function renderPortfolio(D: PortfolioPayload) {
         `<div class="tr h" ${cx(PC)}><span>POD</span><span>ROLE</span><span>VERSION</span><span>STATUS</span></div>` +
           workProjects
             .map((p) => {
-              const versions = p.version
-                .split(',')
-                .map((v) => v.trim())
-                .filter(Boolean);
               const isRunning = /running|active/i.test(p.status);
-              const pointsHtml = p.points.length
-                ? `<ul>${p.points.map((pt) => `<li>${E(pt)}</li>`).join('')}</ul>`
-                : '<div class="mu" style="margin-bottom:14px">No description points added yet.</div>';
-              const versionHtml = versions.length
-                ? versions.map((v) => `<span class="pill">${E(v)}</span>`).join('')
-                : '<span class="mu">-</span>';
+              const podSlug =
+                p.name
+                  .trim()
+                  .toLowerCase()
+                  .replace(/[^a-z0-9]+/g, '-')
+                  .replace(/^-+|-+$/g, '') || 'project-pod';
+              const formatKey = (key: string) => `${key.trim().replace(/:+$/, '')}:`;
+              const customOverview = Array.isArray(p.overview)
+                ? p.overview.filter((item) => item && item.key && item.value)
+                : [];
+              const overviewRows = customOverview.length
+                ? customOverview
+                : [
+                    ...(p.role ? [{ key: 'Role', value: p.role }] : []),
+                    ...(p.version ? [{ key: 'Versions', value: p.version }] : []),
+                  ];
+              const topMetaHtml = [
+                { key: 'Name', value: podSlug, cls: '' },
+                { key: 'Namespace', value: 'work-experience', cls: '' },
+                { key: 'Status', value: p.status || 'Running', cls: isRunning ? ' s' : '' },
+              ]
+                .map(
+                  (row) =>
+                    `<div class="pod-kv"><span class="pod-k">${E(formatKey(row.key))}</span><span class="pod-v${
+                      row.cls
+                    }">${E(row.value)}</span></div>`
+                )
+                .join('');
+              const overviewHtml = overviewRows.length
+                ? `<div class="pod-sec"><div class="pod-sec-h">Overview:</div><div class="pod-indent">${overviewRows
+                    .map(
+                      (row) =>
+                        `<div class="pod-kv"><span class="pod-k">${E(
+                          formatKey(row.key)
+                        )}</span><span class="pod-v">${E(row.value)}</span></div>`
+                    )
+                    .join('')}</div></div>`
+                : '';
+              const eventsHtml = p.points.length
+                ? `<div class="pod-sec"><div class="pod-sec-h">Events:</div><div class="pod-ev-tbl"><div class="pod-ev-r h"><span>Type</span><span>Message</span></div><div class="pod-ev-r d"><span>----</span><span>-------</span></div>${p.points
+                    .map(
+                      (pt) =>
+                        `<div class="pod-ev-r"><span class="s">Normal</span><span class="pod-ev-m">${E(
+                          pt
+                        )}</span></div>`
+                    )
+                    .join('')}</div></div>`
+                : '<div class="pod-sec"><div class="pod-sec-h">Events:</div><div class="pod-indent mu">&lt;none&gt;</div></div>';
               return `<details class="tr"><summary ${cx(PC)}><span class="k">${E(p.name)}</span><span>${E(
                 p.role || '-'
               )}</span><span class="o">${E(p.version || '-')}</span><span class="${isRunning ? 's' : 'mu'}">${E(
                 p.status || 'Running'
-              )}</span></summary><div class="dd"><div class="dl">Description</div>${pointsHtml}<div class="dl">Version worked</div><div class="sk">${versionHtml}</div></div></details>`;
+              )}</span></summary><div class="dd"><div class="pod-desc"><div class="pod-cmd">kubectl describe pod ${E(
+                podSlug
+              )} -n work-experience</div>${topMetaHtml}${overviewHtml}${eventsHtml}</div></div></details>`;
             })
             .join('') +
-          `<div class="mu" style="padding-top:10px"># click a pod to expand description points &amp; version worked · ${workProjects.length} pod${workProjects.length === 1 ? '' : 's'}</div>`
+          `<div class="mu" style="padding-top:10px"># click a pod to inspect overview &amp; events · ${workProjects.length} pod${workProjects.length === 1 ? '' : 's'}</div>`
       );
     }
   }

@@ -264,6 +264,16 @@ const workProjectSchema = z.object({
   name: z.string().trim().min(1, 'Pod / project name is required').max(180),
   version: z.string().trim().max(120).optional().default(''),
   status: z.string().trim().min(1).max(40).optional().default('Running'),
+  overview_items: z
+    .array(
+      z.object({
+        key: z.string().trim().min(1, 'Overview key is required').max(100),
+        value: z.string().trim().min(1, 'Overview value is required').max(500),
+      })
+    )
+    .max(30)
+    .optional()
+    .default([]),
   description_points: z.array(z.string().trim().min(1)).default([]),
   sort_order: z.coerce.number().int().optional().default(0),
   is_published: z.boolean().optional().default(true),
@@ -274,10 +284,15 @@ adminCmsRouter.post('/work-project', async (req, res) => {
   if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0]?.message });
   const { id, ...fields } = parsed.data;
   const supabase = getSupabaseAdmin();
-  const formatWpError = (msg: string) =>
-    /work_experience_projects/i.test(msg) && /does not exist|schema cache/i.test(msg)
-      ? 'Database table "work_experience_projects" does not exist yet. Please run migration 008_work_experience_projects.sql in Supabase.'
-      : msg;
+  const formatWpError = (msg: string) => {
+    if (/overview_items/i.test(msg) && /does not exist|schema cache/i.test(msg)) {
+      return 'Database column "overview_items" is missing on "work_experience_projects". Please run migration 009_work_exp_projects_overview.sql in Supabase.';
+    }
+    if (/work_experience_projects/i.test(msg) && /does not exist|schema cache/i.test(msg)) {
+      return 'Database table "work_experience_projects" does not exist yet. Please run migration 008_work_experience_projects.sql in Supabase.';
+    }
+    return msg;
+  };
 
   if (id) {
     const { error } = await supabase.from('work_experience_projects').update(fields).eq('id', id);

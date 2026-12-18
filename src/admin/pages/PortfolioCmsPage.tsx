@@ -88,6 +88,7 @@ interface CmsState {
     name: string;
     version: string;
     status: string;
+    overview_items?: Array<{ key: string; value: string }>;
     description_points: string[];
     is_published: boolean;
   }>;
@@ -128,6 +129,7 @@ export function PortfolioCmsPage() {
     name: string;
     version: string;
     status: string;
+    overviewItems: Array<{ key: string; value: string }>;
     descriptionPointsText: string;
     is_published: boolean;
   } | null>(null);
@@ -501,6 +503,7 @@ export function PortfolioCmsPage() {
                   name: '',
                   version: '',
                   status: 'Running',
+                  overviewItems: [{ key: '', value: '' }],
                   descriptionPointsText: '',
                   is_published: true,
                 })
@@ -526,6 +529,9 @@ export function PortfolioCmsPage() {
                       name: workProjForm.name,
                       version: workProjForm.version,
                       status: workProjForm.status || 'Running',
+                      overview_items: workProjForm.overviewItems
+                        .map((row) => ({ key: row.key.trim(), value: row.value.trim() }))
+                        .filter((row) => row.key && row.value),
                       description_points: workProjForm.descriptionPointsText
                         .split('\n')
                         .map((s) => s.trim())
@@ -566,8 +572,93 @@ export function PortfolioCmsPage() {
                   </select>
                 </div>
               </div>
+              <div className="fld" style={{ padding: 12, border: '1px dashed var(--line)', borderRadius: 8, marginBottom: 12 }}>
+                <label>Project Overview — Key / Value Pairs (shown in Overview section of describe pod)</label>
+                {workProjForm.overviewItems.map((row, idx) => {
+                  const hasPartial = Boolean(row.key.trim() || row.value.trim());
+                  return (
+                    <div key={idx} style={{ display: 'grid', gridTemplateColumns: 'minmax(140px, 1fr) minmax(200px, 1.8fr) auto auto auto', gap: 8, marginBottom: 6 }}>
+                      <input
+                        placeholder="Key (e.g. Domain, Technology)"
+                        required={hasPartial}
+                        maxLength={100}
+                        value={row.key}
+                        onChange={(e) => {
+                          const next = workProjForm.overviewItems.map((item, j) => (j === idx ? { ...item, key: e.target.value } : item));
+                          setWorkProjForm({ ...workProjForm, overviewItems: next });
+                        }}
+                      />
+                      <input
+                        placeholder="Value (e.g. Enterprise Platform Ops)"
+                        required={hasPartial}
+                        maxLength={500}
+                        value={row.value}
+                        onChange={(e) => {
+                          const next = workProjForm.overviewItems.map((item, j) => (j === idx ? { ...item, value: e.target.value } : item));
+                          setWorkProjForm({ ...workProjForm, overviewItems: next });
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="btn alt sm"
+                        disabled={idx === 0}
+                        title="Move up"
+                        onClick={() => {
+                          if (idx === 0) return;
+                          const next = [...workProjForm.overviewItems];
+                          [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
+                          setWorkProjForm({ ...workProjForm, overviewItems: next });
+                        }}
+                      >
+                        <ArrowUp size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        className="btn alt sm"
+                        disabled={idx === workProjForm.overviewItems.length - 1}
+                        title="Move down"
+                        onClick={() => {
+                          if (idx >= workProjForm.overviewItems.length - 1) return;
+                          const next = [...workProjForm.overviewItems];
+                          [next[idx + 1], next[idx]] = [next[idx], next[idx + 1]];
+                          setWorkProjForm({ ...workProjForm, overviewItems: next });
+                        }}
+                      >
+                        <ArrowDown size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        className="btn bad sm"
+                        title="Remove field"
+                        onClick={() =>
+                          setWorkProjForm({
+                            ...workProjForm,
+                            overviewItems: workProjForm.overviewItems.filter((_, j) => j !== idx),
+                          })
+                        }
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  );
+                })}
+                <button
+                  type="button"
+                  className="btn alt sm"
+                  style={{ width: 'fit-content' }}
+                  disabled={workProjForm.overviewItems.length >= 30}
+                  onClick={() =>
+                    setWorkProjForm({
+                      ...workProjForm,
+                      overviewItems: [...workProjForm.overviewItems, { key: '', value: '' }],
+                    })
+                  }
+                >
+                  + Add Key / Value Pair
+                </button>
+              </div>
               <div className="fld">
-                <label>Description Points (one per line)</label>
+                <label>Pod Events / Description Points (one per line)</label>
                 <textarea
                   required
                   style={{ minHeight: 100 }}
@@ -596,7 +687,7 @@ export function PortfolioCmsPage() {
                     {wp.version && <span className="badge ok" style={{ marginRight: 4 }}>{wp.version}</span>}
                     <span className={`badge ${wp.is_published ? 'ok' : 'warn'}`}>{wp.is_published ? 'Published' : 'Draft'}</span>
                     <div className="mono" style={{ fontSize: 12, color: 'var(--mut)', marginTop: 2 }}>
-                      Status: {wp.status} {linked ? `· ${linked.role} (${linked.company})` : ''} · {(wp.description_points || []).length} points
+                      Status: {wp.status} {linked ? `· ${linked.role} (${linked.company})` : ''} · {(wp.overview_items || []).length} overview fields · {(wp.description_points || []).length} events
                     </div>
                   </div>
                   <div style={{ display: 'flex', gap: 6 }}>
@@ -612,6 +703,10 @@ export function PortfolioCmsPage() {
                           name: wp.name,
                           version: wp.version || '',
                           status: wp.status || 'Running',
+                          overviewItems:
+                            Array.isArray(wp.overview_items) && wp.overview_items.length > 0
+                              ? wp.overview_items.map((item) => ({ key: item.key || '', value: item.value || '' }))
+                              : [{ key: '', value: '' }],
                           descriptionPointsText: Array.isArray(wp.description_points) ? wp.description_points.join('\n') : '',
                           is_published: wp.is_published,
                         })
