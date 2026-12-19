@@ -3,10 +3,12 @@ import {
   Activity,
   Briefcase,
   LogOut,
+  Menu,
   Moon,
   Settings,
   Shield,
   Sun,
+  X,
   ExternalLink,
 } from 'lucide-react';
 import { apiFetch } from './api';
@@ -79,12 +81,18 @@ function normalizeRoute(pathname: string): string {
 const DEFAULT_IDLE_TIMEOUT_MS = 10 * 60 * 1000;
 const ACTIVITY_PING_INTERVAL_MS = 60 * 1000;
 
+function formatIdleNotice(timeoutMs: number): string {
+  const mins = Math.max(1, Math.round(timeoutMs / 60000));
+  return `Your admin session expired after ${mins} minute${mins === 1 ? '' : 's'} of inactivity. Please sign in again.`;
+}
+
 function AdminAppShell() {
   const [route, setRoute] = useState<string>(() => normalizeRoute(window.location.pathname));
   const [authChecked, setAuthChecked] = useState(false);
   const [admin, setAdmin] = useState<AdminIdentity | null>(null);
   const [idleTimeoutMs, setIdleTimeoutMs] = useState<number>(DEFAULT_IDLE_TIMEOUT_MS);
   const [sessionNotice, setSessionNotice] = useState('');
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const lastActivityRef = useRef<number>(Date.now());
   const lastPingRef = useRef<number>(Date.now());
   const loggingOutRef = useRef<boolean>(false);
@@ -102,6 +110,22 @@ function AdminAppShell() {
       window.history.pushState({}, '', clean);
     }
     setRoute(clean);
+    setMobileNavOpen(false);
+  }, []);
+
+  useEffect(() => {
+    const onResize = () => {
+      if (window.innerWidth > 960) setMobileNavOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileNavOpen(false);
+    };
+    window.addEventListener('resize', onResize);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('keydown', onKeyDown);
+    };
   }, []);
 
   useEffect(() => {
@@ -175,7 +199,7 @@ function AdminAppShell() {
 
     const checkAndEnforceIdle = (): boolean => {
       if (Date.now() - lastActivityRef.current >= idleTimeoutMs) {
-        void handleLogout('Your admin session expired after 10 minutes of inactivity. Please sign in again.');
+        void handleLogout(formatIdleNotice(idleTimeoutMs));
         return true;
       }
       return false;
@@ -187,9 +211,15 @@ function AdminAppShell() {
       lastActivityRef.current = t;
       if (t - lastPingRef.current >= ACTIVITY_PING_INTERVAL_MS) {
         lastPingRef.current = t;
-        apiFetch('/api/admin/auth/ping', { method: 'POST' }).catch(() => {
-          // 401 handler dispatches admin-session-expired if session was invalidated
-        });
+        apiFetch<{ ok?: boolean; idleTimeoutSeconds?: number }>('/api/admin/auth/ping', { method: 'POST' })
+          .then((res) => {
+            if (typeof res?.idleTimeoutSeconds === 'number' && res.idleTimeoutSeconds > 0) {
+              setIdleTimeoutMs(res.idleTimeoutSeconds * 1000);
+            }
+          })
+          .catch(() => {
+            // 401 handler dispatches admin-session-expired if session was invalidated
+          });
       }
     };
 
@@ -202,9 +232,19 @@ function AdminAppShell() {
     const onSessionExpired = (ev: Event) => {
       if (loggingOutRef.current) return;
       const detail = ev instanceof CustomEvent ? String(ev.detail || '') : '';
-      setSessionNotice(detail || 'Your admin session expired after 10 minutes of inactivity. Please sign in again.');
+      setSessionNotice(detail || formatIdleNotice(idleTimeoutMs));
       setAdmin(null);
       navigate('/AdminLogin');
+    };
+
+    const onIdleTimeoutUpdated = (ev: Event) => {
+      if (ev instanceof CustomEvent) {
+        const secs = Number(ev.detail);
+        if (Number.isFinite(secs) && secs >= 60) {
+          setIdleTimeoutMs(secs * 1000);
+          lastActivityRef.current = Date.now();
+        }
+      }
     };
 
     const events: Array<keyof WindowEventMap> = [
@@ -219,6 +259,7 @@ function AdminAppShell() {
     window.addEventListener('focus', checkAndEnforceIdle);
     document.addEventListener('visibilitychange', onVisibility);
     window.addEventListener('admin-session-expired', onSessionExpired);
+    window.addEventListener('admin-idle-timeout-updated', onIdleTimeoutUpdated);
 
     const timer = window.setInterval(checkAndEnforceIdle, 5000);
 
@@ -227,6 +268,7 @@ function AdminAppShell() {
       window.removeEventListener('focus', checkAndEnforceIdle);
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('admin-session-expired', onSessionExpired);
+      window.removeEventListener('admin-idle-timeout-updated', onIdleTimeoutUpdated);
       window.clearInterval(timer);
     };
   }, [admin, idleTimeoutMs, handleLogout, navigate]);
@@ -267,10 +309,27 @@ function AdminAppShell() {
 
   return (
     <div className="adm-shell">
-      <aside className="adm-side">
-        <div className="adm-brand">
-          <b className="mono">~/ADMIN-CONTROL-PLANE</b>
-          <small className="mono">{admin.email}</small>
+      {mobileNavOpen && (
+        <div
+          className="adm-backdrop"
+          onClick={() => setMobileNavOpen(false)}
+          aria-hidden="true"
+        />
+      )}
+      <aside className={`adm-side ${mobileNavOpen ? 'open' : ''}`} aria-label="Admin navigation">
+        <div className="adm-side-head">
+          <div className="adm-brand">
+            <b className="mono">~/ADMIN-CONTROL-PLANE</b>
+            <small className="mono">{admin.email}</small>
+          </div>
+          <button
+            type="button"
+            className="adm-side-close"
+            onClick={() => setMobileNavOpen(false)}
+            aria-label="Close navigation menu"
+          >
+            <X size={16} />
+          </button>
         </div>
 
         <nav style={{ display: 'grid', gap: 4 }}>
@@ -311,10 +370,22 @@ function AdminAppShell() {
 
       <div className="adm-main">
         <header className="adm-top">
-          <div className="mono" style={{ fontSize: 12.5, color: 'var(--mut)' }}>
-            ROLE: <span style={{ color: 'var(--ok)' }}>{admin.role}</span> · SESSION VERIFIED
+          <div className="adm-top-meta">
+            <button
+              type="button"
+              className="btn alt sm adm-menu-btn"
+              onClick={() => setMobileNavOpen(true)}
+              aria-label="Open navigation menu"
+              aria-expanded={mobileNavOpen}
+            >
+              <Menu size={16} />
+            </button>
+            <div className="mono" style={{ fontSize: 12.5, color: 'var(--mut)' }}>
+              ROLE: <span style={{ color: 'var(--ok)' }}>{admin.role}</span>
+              <span className="adm-top-status"> · SESSION VERIFIED</span>
+            </div>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 }}>
             <button type="button" className="btn alt sm" onClick={toggleTheme} aria-label="Toggle color theme">
               {theme === 'dark' ? <Sun size={14} /> : <Moon size={14} />}
               {theme === 'dark' ? 'Light' : 'Dark'}

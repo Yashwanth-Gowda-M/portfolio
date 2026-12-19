@@ -10,6 +10,7 @@ import {
   generateOtpCode,
   generateSessionToken,
   getClientMeta,
+  getEffectiveAdminIdleTimeoutSeconds,
   hashSecretValue,
   recordSecurityEvent,
   requireAdminAuth,
@@ -176,9 +177,11 @@ async function issueAdminSession(params: {
   });
 
   setAuthCookie(params.req, params.res, ADMIN_COOKIE_NAME, rawToken, config.adminSessionMaxAgeSeconds);
+  const idleTimeoutSeconds = await getEffectiveAdminIdleTimeoutSeconds();
 
   return params.res.json({
     ok: true,
+    idleTimeoutSeconds,
     admin: {
       email: params.adminRecord.email,
       displayName: params.adminRecord.display_name,
@@ -686,18 +689,20 @@ adminAuthRouter.post('/mfa/backup-verify', async (req, res) => {
   });
 });
 
-adminAuthRouter.get('/me', requireAdminAuth, (req, res) => {
+adminAuthRouter.get('/me', requireAdminAuth, async (req, res) => {
+  const idleTimeoutSeconds = await getEffectiveAdminIdleTimeoutSeconds();
   res.json({
     authenticated: true,
     admin: req.admin,
-    idleTimeoutSeconds: config.adminSessionIdleTimeoutSeconds,
+    idleTimeoutSeconds,
   });
 });
 
-adminAuthRouter.post('/ping', requireAdminAuth, (_req, res) => {
+adminAuthRouter.post('/ping', requireAdminAuth, async (_req, res) => {
+  const idleTimeoutSeconds = await getEffectiveAdminIdleTimeoutSeconds();
   res.json({
     ok: true,
-    idleTimeoutSeconds: config.adminSessionIdleTimeoutSeconds,
+    idleTimeoutSeconds,
   });
 });
 

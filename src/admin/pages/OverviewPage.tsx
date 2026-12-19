@@ -82,7 +82,7 @@ export function OverviewPage({ onNavigate }: { onNavigate: (path: string) => voi
         ))}
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 18 }}>
+      <div className="adm-grid-overview">
         <div className="card">
           <h3 style={{ marginBottom: 12 }}>Integration Health</h3>
           <div className="tbl-wrap">
@@ -102,7 +102,7 @@ export function OverviewPage({ onNavigate }: { onNavigate: (path: string) => voi
         </div>
 
         <div className="card">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 12 }}>
             <h3>Recent Security Events</h3>
             <button type="button" className="btn alt sm" onClick={() => onNavigate('/admin/security')}>
               View All

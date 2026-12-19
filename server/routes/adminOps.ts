@@ -9,6 +9,7 @@ import {
   recordSecurityEvent,
   requireAdminAuth,
   safeTimingEqual,
+  setCachedAdminIdleTimeoutSeconds,
 } from '../security.js';
 import { decryptSecret, encryptSecret, isMfaEncryptionReady } from '../mfaCrypto.js';
 import {
@@ -151,9 +152,21 @@ adminOpsRouter.get('/settings', async (req, res) => {
     mfa_enabled: Boolean(a.mfa_enabled),
   }));
 
+  const defaultIdleMins = Math.max(1, Math.round(config.adminSessionIdleTimeoutSeconds / 60));
+  const rawIdleMins = siteRes.data && 'admin_idle_timeout_minutes' in siteRes.data
+    ? Number((siteRes.data as { admin_idle_timeout_minutes?: unknown }).admin_idle_timeout_minutes)
+    : NaN;
+  const idleTimeoutSchemaReady = Boolean(!siteRes.data || 'admin_idle_timeout_minutes' in siteRes.data);
+  const adminIdleTimeoutMinutes =
+    Number.isFinite(rawIdleMins) && rawIdleMins >= 1 && rawIdleMins <= 1440
+      ? Math.round(rawIdleMins)
+      : defaultIdleMins;
+
   res.json({
     websiteConfig: siteRes.data || null,
     resumeConfig: resumeRes.data || null,
+    adminIdleTimeoutMinutes,
+    idleTimeoutSchemaReady,
     admins: safeAdmins,
     integrations: getIntegrationStatus(),
     envAllowlistCount: config.adminEmail ? 1 : 0,
@@ -194,6 +207,12 @@ const settingsSchema = z.object({
       achievements: z.boolean(),
     }),
   }),
+  adminIdleTimeoutMinutes: z.coerce
+    .number()
+    .int('Session expiry must be a whole number of minutes.')
+    .min(1, 'Session expiry must be at least 1 minute.')
+    .max(1440, 'Session expiry cannot exceed 1440 minutes (24 hours).')
+    .optional(),
 });
 
 adminOpsRouter.post('/settings', async (req, res) => {
@@ -201,11 +220,53 @@ adminOpsRouter.post('/settings', async (req, res) => {
   if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0]?.message });
   const supabase = getSupabaseAdmin();
 
+  let siteRowId = '';
   const { data: existingSite } = await supabase.from('website_configs').select('id').limit(1).maybeSingle();
   if (existingSite) {
-    await supabase.from('website_configs').update(parsed.data.websiteConfig).eq('id', existingSite.id);
+    siteRowId = existingSite.id;
+    const { error: updErr } = await supabase
+      .from('website_configs')
+      .update(parsed.data.websiteConfig)
+      .eq('id', existingSite.id);
+    if (updErr) return res.status(500).json({ error: updErr.message });
   } else {
-    await supabase.from('website_configs').insert(parsed.data.websiteConfig);
+    const { data: inserted, error: insErr } = await supabase
+      .from('website_configs')
+      .insert(parsed.data.websiteConfig)
+      .select('id')
+      .single();
+    if (insErr) return res.status(500).json({ error: insErr.message });
+    siteRowId = inserted?.id || '';
+  }
+
+  let idleTimeoutSaved = false;
+  let idleTimeoutSchemaReady = true;
+  if (typeof parsed.data.adminIdleTimeoutMinutes === 'number' && siteRowId) {
+    const { error: idleErr } = await supabase
+      .from('website_configs')
+      .update({ admin_idle_timeout_minutes: parsed.data.adminIdleTimeoutMinutes })
+      .eq('id', siteRowId);
+
+    if (idleErr) {
+      if (/admin_idle_timeout_minutes/i.test(idleErr.message) && /does not exist|schema cache/i.test(idleErr.message)) {
+        idleTimeoutSchemaReady = false;
+      } else {
+        return res.status(500).json({ error: idleErr.message });
+      }
+    } else {
+      idleTimeoutSaved = true;
+      setCachedAdminIdleTimeoutSeconds(parsed.data.adminIdleTimeoutMinutes * 60);
+      const meta = getClientMeta(req);
+      await recordSecurityEvent({
+        eventType: 'ADMIN_IDLE_TIMEOUT_UPDATED',
+        severity: 'MEDIUM',
+        actorEmail: req.admin!.email,
+        ipAddress: meta.ipAddress,
+        userAgent: meta.userAgent,
+        path: req.originalUrl,
+        details: { adminIdleTimeoutMinutes: parsed.data.adminIdleTimeoutMinutes },
+      });
+    }
   }
 
   const { data: existingResume } = await supabase.from('resume_configs').select('id').limit(1).maybeSingle();
@@ -218,7 +279,12 @@ adminOpsRouter.post('/settings', async (req, res) => {
     await supabase.from('resume_configs').insert({ ...parsed.data.resumeConfig, is_active: true });
   }
 
-  res.json({ ok: true });
+  res.json({
+    ok: true,
+    idleTimeoutSaved,
+    idleTimeoutSchemaReady,
+    adminIdleTimeoutMinutes: idleTimeoutSaved ? parsed.data.adminIdleTimeoutMinutes : undefined,
+  });
 });
 
 // Admin MFA Enrollment & Management (Inside Admin Settings)

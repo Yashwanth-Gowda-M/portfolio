@@ -595,7 +595,7 @@ export function PortfolioCmsPage() {
                           background: 'rgba(125,145,190,.04)',
                         }}
                       >
-                        <div style={{ display: 'grid', gridTemplateColumns: 'minmax(180px, 1fr) auto auto auto', gap: 8, marginBottom: 10, alignItems: 'center' }}>
+                        <div className="adm-group-head">
                           <input
                             placeholder="Group Name (e.g. Overview, Data_Management, Security)"
                             required={hasAnyValue}
@@ -657,12 +657,7 @@ export function PortfolioCmsPage() {
                           return (
                             <div
                               key={idx}
-                              style={{
-                                display: 'grid',
-                                gridTemplateColumns: 'minmax(140px, 1fr) minmax(200px, 1.8fr) auto auto auto',
-                                gap: 8,
-                                marginBottom: 6,
-                              }}
+                              className="adm-kv-row"
                             >
                               <input
                                 placeholder="Key (e.g. Server_OS)"
@@ -889,7 +884,7 @@ export function PortfolioCmsPage() {
             >
               <div className="fld"><label>Degree / Level</label><input required value={eduForm.level} onChange={(e) => setEduForm({ ...eduForm, level: e.target.value })} /></div>
               <div className="fld"><label>Institute</label><input required value={eduForm.institute} onChange={(e) => setEduForm({ ...eduForm, institute: e.target.value })} /></div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+              <div className="adm-grid-2">
                 <div className="fld"><label>Years</label><input required value={eduForm.year_of_passing} onChange={(e) => setEduForm({ ...eduForm, year_of_passing: e.target.value })} /></div>
                 <div className="fld"><label>Marks / CGPA</label><input value={eduForm.marks} onChange={(e) => setEduForm({ ...eduForm, marks: e.target.value })} /></div>
               </div>
@@ -902,7 +897,7 @@ export function PortfolioCmsPage() {
           )}
           <div style={{ display: 'grid', gap: 10 }}>
             {cms.education.map((ed, i) => (
-              <div key={ed.id} className="card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+              <div key={ed.id} className="card adm-list-row">
                 <div>
                   <strong>{ed.level}</strong> — {ed.institute}{' '}
                   <span className={`badge ${ed.is_published ? 'ok' : 'warn'}`}>{ed.is_published ? 'Published' : 'Draft'}</span>
@@ -948,7 +943,7 @@ export function PortfolioCmsPage() {
             >
               <div className="fld"><label>Certification Name</label><input required value={certForm.name} onChange={(e) => setCertForm({ ...certForm, name: e.target.value })} /></div>
               <div className="fld"><label>Issuer</label><input required value={certForm.issuer} onChange={(e) => setCertForm({ ...certForm, issuer: e.target.value })} /></div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+              <div className="adm-grid-2">
                 <div className="fld"><label>Valid From (YYYY or YYYY-MM)</label><input required value={certForm.valid_from} onChange={(e) => setCertForm({ ...certForm, valid_from: e.target.value })} /></div>
                 <div className="fld"><label>Valid To (blank = No expiry)</label><input value={certForm.valid_to} onChange={(e) => setCertForm({ ...certForm, valid_to: e.target.value })} /></div>
               </div>
@@ -962,7 +957,7 @@ export function PortfolioCmsPage() {
           )}
           <div style={{ display: 'grid', gap: 10 }}>
             {cms.certs.map((c, i) => (
-              <div key={c.id} className="card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+              <div key={c.id} className="card adm-list-row">
                 <div>
                   <strong>{c.name}</strong> · {c.issuer}{' '}
                   <span className={`badge ${c.is_published ? 'ok' : 'warn'}`}>{c.is_published ? 'Published' : 'Draft'}</span>
@@ -1083,15 +1078,15 @@ export function PortfolioCmsPage() {
                 }
               }}
             >
-              <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 10 }}>
+              <div className="adm-grid-2-1">
                 <div className="fld"><label>Title</label><input required value={achForm.title} onChange={(e) => setAchForm({ ...achForm, title: e.target.value })} /></div>
                 <div className="fld"><label>Completions (e.g. 1/1, 5/5)</label><input required maxLength={32} placeholder="1/1" value={achForm.completions} onChange={(e) => setAchForm({ ...achForm, completions: e.target.value })} /></div>
               </div>
               <div className="fld"><label>Description</label><textarea required value={achForm.description} onChange={(e) => setAchForm({ ...achForm, description: e.target.value })} /></div>
               <div className="fld">
                 <label>Image URL or Upload to Supabase Storage</label>
-                <div style={{ display: 'flex', gap: 8 }}>
-                  <input value={achForm.image_url} onChange={(e) => setAchForm({ ...achForm, image_url: e.target.value })} />
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <input style={{ flex: '1 1 200px' }} value={achForm.image_url} onChange={(e) => setAchForm({ ...achForm, image_url: e.target.value })} />
                   <label className="btn alt sm" style={{ cursor: 'pointer' }}>
                     <Upload size={14} /> Upload
                     <input
@@ -1116,7 +1111,7 @@ export function PortfolioCmsPage() {
           )}
           <div style={{ display: 'grid', gap: 10 }}>
             {cms.achievements.map((a, i) => (
-              <div key={a.id} className="card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+              <div key={a.id} className="card adm-list-row">
                 <div>
                   <strong>{a.title}</strong>{' '}
                   <span className="badge ok" style={{ marginRight: 4 }}>{a.completions || '1/1'}</span>
@@ -1180,7 +1175,7 @@ export function PortfolioCmsPage() {
                 loadAll();
               }}
             >
-              <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 12 }}>
+              <div className="adm-grid-2-1">
                 <div className="fld"><label>Project Title</label><input required value={projForm.title} onChange={(e) => setProjForm({ ...projForm, title: e.target.value })} /></div>
                 <div className="fld"><label>Pod Status Label</label><input value={projForm.status_label} onChange={(e) => setProjForm({ ...projForm, status_label: e.target.value })} /></div>
               </div>
@@ -1188,8 +1183,8 @@ export function PortfolioCmsPage() {
               <div className="fld"><label>Technologies (comma-separated)</label><input value={projForm.techText} onChange={(e) => setProjForm({ ...projForm, techText: e.target.value })} /></div>
               <div className="fld">
                 <label>Screenshot / Preview Image</label>
-                <div style={{ display: 'flex', gap: 8 }}>
-                  <input value={projForm.image_url} onChange={(e) => setProjForm({ ...projForm, image_url: e.target.value })} />
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <input style={{ flex: '1 1 200px' }} value={projForm.image_url} onChange={(e) => setProjForm({ ...projForm, image_url: e.target.value })} />
                   <label className="btn alt sm" style={{ cursor: 'pointer' }}>
                     <Upload size={14} /> Upload
                     <input
@@ -1207,7 +1202,7 @@ export function PortfolioCmsPage() {
               <div className="fld">
                 <label>Project Links / Endpoints</label>
                 {projForm.links.map((l, idx) => (
-                  <div key={idx} style={{ display: 'grid', gridTemplateColumns: '1fr 2fr auto', gap: 8, marginBottom: 6 }}>
+                  <div key={idx} className="adm-grid-link">
                     <input placeholder="Label (e.g., GitHub)" value={l.label} onChange={(e) => {
                       const next = [...projForm.links];
                       next[idx].label = e.target.value;
@@ -1234,7 +1229,7 @@ export function PortfolioCmsPage() {
           )}
           <div style={{ display: 'grid', gap: 10 }}>
             {cms.projects.map((p, i) => (
-              <div key={p.id} className="card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+              <div key={p.id} className="card adm-list-row">
                 <div>
                   <strong>{p.title}</strong>{' '}
                   <span className={`badge ${p.is_published ? 'ok' : 'warn'}`}>{p.is_published ? 'Published' : 'Draft'}</span>
@@ -1299,7 +1294,7 @@ export function PortfolioCmsPage() {
           </form>
 
           <div className="card">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 12 }}>
               <h3>Social Media Links</h3>
               <button type="button" className="btn sm" onClick={() => setSocialForm({ platform: '', label: '', url: '', is_published: true })}>
                 <Plus size={14} /> Add Link
@@ -1316,7 +1311,7 @@ export function PortfolioCmsPage() {
                   loadAll();
                 }}
               >
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 2fr', gap: 10 }}>
+                <div className="adm-grid-3">
                   <div className="fld"><label>Platform</label><input required placeholder="linkedin" value={socialForm.platform} onChange={(e) => setSocialForm({ ...socialForm, platform: e.target.value })} /></div>
                   <div className="fld"><label>Display Label</label><input required placeholder="github.com/..." value={socialForm.label} onChange={(e) => setSocialForm({ ...socialForm, label: e.target.value })} /></div>
                   <div className="fld"><label>URL</label><input type="url" required placeholder="https://..." value={socialForm.url} onChange={(e) => setSocialForm({ ...socialForm, url: e.target.value })} /></div>
@@ -1328,7 +1323,7 @@ export function PortfolioCmsPage() {
               </form>
             )}
             {cms.socialLinks.map((s) => (
-              <div key={s.id} style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 0', borderBottom: '1px dashed var(--line)' }}>
+              <div key={s.id} className="adm-list-row" style={{ padding: '8px 0', borderBottom: '1px dashed var(--line)' }}>
                 <div>
                   <strong className="mono">{s.platform}</strong> — {s.label} (<a href={s.url} target="_blank" rel="noreferrer">{s.url}</a>)
                 </div>

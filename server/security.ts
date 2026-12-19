@@ -186,12 +186,60 @@ export function extractAdminToken(req: Request): string | null {
   return null;
 }
 
+const IDLE_TIMEOUT_CACHE_TTL_MS = 30 * 1000;
+let cachedIdleTimeoutSeconds: number | null = null;
+let cachedIdleTimeoutAt = 0;
+
+export function setCachedAdminIdleTimeoutSeconds(seconds: number) {
+  if (Number.isFinite(seconds) && seconds >= 60 && seconds <= 86400) {
+    cachedIdleTimeoutSeconds = Math.round(seconds);
+    cachedIdleTimeoutAt = Date.now();
+  }
+}
+
+export async function getEffectiveAdminIdleTimeoutSeconds(): Promise<number> {
+  if (cachedIdleTimeoutSeconds !== null && Date.now() - cachedIdleTimeoutAt < IDLE_TIMEOUT_CACHE_TTL_MS) {
+    return cachedIdleTimeoutSeconds;
+  }
+  const fallback = config.adminSessionIdleTimeoutSeconds;
+  if (!isSupabaseConfigured()) return fallback;
+  try {
+    const supabase = getSupabaseAdmin();
+    const { data, error } = await supabase
+      .from('website_configs')
+      .select('admin_idle_timeout_minutes')
+      .order('updated_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    if (error || !data) {
+      cachedIdleTimeoutSeconds = fallback;
+      cachedIdleTimeoutAt = Date.now();
+      return fallback;
+    }
+
+    const mins = Number((data as { admin_idle_timeout_minutes?: unknown }).admin_idle_timeout_minutes);
+    if (Number.isFinite(mins) && mins >= 1 && mins <= 1440) {
+      const secs = Math.round(mins) * 60;
+      cachedIdleTimeoutSeconds = secs;
+      cachedIdleTimeoutAt = Date.now();
+      return secs;
+    }
+  } catch {
+    // Column not migrated yet or transient error; fall back to default
+  }
+  cachedIdleTimeoutSeconds = fallback;
+  cachedIdleTimeoutAt = Date.now();
+  return fallback;
+}
+
 export function isAdminSessionIdleExpired(
   lastSeenAt: string | null | undefined,
   createdAt?: string | null,
-  nowMs = Date.now()
+  nowMs = Date.now(),
+  idleTimeoutSeconds = config.adminSessionIdleTimeoutSeconds
 ): boolean {
-  const idleMs = config.adminSessionIdleTimeoutSeconds * 1000;
+  const idleMs = Math.max(60, idleTimeoutSeconds) * 1000;
   const referenceIso = lastSeenAt || createdAt;
   if (!referenceIso) return true;
   const lastSeenMs = new Date(referenceIso).getTime();
@@ -223,7 +271,8 @@ export async function verifyAdminToken(rawToken: string): Promise<AuthenticatedA
     return null;
   }
 
-  if (isAdminSessionIdleExpired(session.last_seen_at, session.created_at)) {
+  const idleTimeoutSeconds = await getEffectiveAdminIdleTimeoutSeconds();
+  if (isAdminSessionIdleExpired(session.last_seen_at, session.created_at, Date.now(), idleTimeoutSeconds)) {
     await supabase
       .from('admin_sessions')
       .update({ revoked_at: new Date().toISOString() })
@@ -236,7 +285,7 @@ export async function verifyAdminToken(rawToken: string): Promise<AuthenticatedA
       actorEmail: adminCfg.email,
       details: {
         sessionId: session.id,
-        idleTimeoutSeconds: config.adminSessionIdleTimeoutSeconds,
+        idleTimeoutSeconds,
       },
     });
     return null;

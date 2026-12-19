@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Copy, Download, KeyRound, RefreshCw, ShieldAlert, ShieldCheck, ShieldOff } from 'lucide-react';
+import { Clock, Copy, Download, KeyRound, RefreshCw, ShieldAlert, ShieldCheck, ShieldOff } from 'lucide-react';
 import { apiFetch } from '../api';
 
 interface MfaState {
@@ -63,6 +63,8 @@ export function SettingsPage() {
   const [mfaMsg, setMfaMsg] = useState('');
   const [mfaErr, setMfaErr] = useState('');
 
+  const [idleTimeoutMinutes, setIdleTimeoutMinutes] = useState<number>(10);
+  const [idleTimeoutSchemaReady, setIdleTimeoutSchemaReady] = useState<boolean>(true);
   const [msg, setMsg] = useState('');
   const [error, setError] = useState('');
 
@@ -72,10 +74,18 @@ export function SettingsPage() {
       resumeConfig: typeof resumeConfig | null;
       admins: typeof admins;
       mfa?: MfaState;
+      adminIdleTimeoutMinutes?: number;
+      idleTimeoutSchemaReady?: boolean;
     }>('/api/admin/settings');
     if (res.websiteConfig) setWebsiteConfig(res.websiteConfig);
     if (res.resumeConfig) setResumeConfig(res.resumeConfig);
     setAdmins(res.admins || []);
+    if (typeof res.adminIdleTimeoutMinutes === 'number' && res.adminIdleTimeoutMinutes >= 1) {
+      setIdleTimeoutMinutes(res.adminIdleTimeoutMinutes);
+    }
+    if (typeof res.idleTimeoutSchemaReady === 'boolean') {
+      setIdleTimeoutSchemaReady(res.idleTimeoutSchemaReady);
+    }
     if (res.mfa) {
       setMfa(res.mfa);
       setIssuerInput((prev) => prev || res.mfa?.issuer || 'Portfolio Control Plane');
@@ -90,11 +100,41 @@ export function SettingsPage() {
     e.preventDefault();
     setError('');
     setMsg('');
-    await apiFetch('/api/admin/settings', {
-      method: 'POST',
-      body: JSON.stringify({ websiteConfig, resumeConfig }),
-    });
-    setMsg('Application settings saved.');
+    const normalizedMinutes = Math.min(1440, Math.max(1, Math.round(Number(idleTimeoutMinutes) || 10)));
+    setIdleTimeoutMinutes(normalizedMinutes);
+    try {
+      const res = await apiFetch<{
+        ok: boolean;
+        idleTimeoutSaved?: boolean;
+        idleTimeoutSchemaReady?: boolean;
+        adminIdleTimeoutMinutes?: number;
+      }>('/api/admin/settings', {
+        method: 'POST',
+        body: JSON.stringify({
+          websiteConfig,
+          resumeConfig,
+          adminIdleTimeoutMinutes: normalizedMinutes,
+        }),
+      });
+      if (typeof res.idleTimeoutSchemaReady === 'boolean') {
+        setIdleTimeoutSchemaReady(res.idleTimeoutSchemaReady);
+      }
+      if (res.idleTimeoutSaved && typeof res.adminIdleTimeoutMinutes === 'number') {
+        setIdleTimeoutMinutes(res.adminIdleTimeoutMinutes);
+        window.dispatchEvent(
+          new CustomEvent('admin-idle-timeout-updated', {
+            detail: res.adminIdleTimeoutMinutes * 60,
+          })
+        );
+        setMsg(`Application settings saved. Admin idle logout set to ${res.adminIdleTimeoutMinutes} minute${res.adminIdleTimeoutMinutes === 1 ? '' : 's'}.`);
+      } else if (res.idleTimeoutSchemaReady === false) {
+        setMsg('Website & resume settings saved. Run supabase/migrations/010_admin_session_idle_timeout.sql to persist custom session expiry.');
+      } else {
+        setMsg('Application settings saved.');
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to save settings.');
+    }
   }
 
   async function startMfaEnrollment() {
@@ -309,16 +349,16 @@ export function SettingsPage() {
         )}
 
         {!mfa.enabled && enrollData && (
-          <div style={{ display: 'grid', gridTemplateColumns: 'auto 1fr', gap: 20, alignItems: 'start', marginTop: 8 }}>
+          <div className="adm-mfa-qr">
             <div className="mfa-qr-wrap">
               <img src={enrollData.qrCodeUrl} alt="Authenticator QR Code" width={190} height={190} />
             </div>
-            <div>
+            <div style={{ minWidth: 0, width: '100%' }}>
               <p style={{ fontSize: 13.5, marginBottom: 10 }}>
                 1. Scan this QR code with your authenticator app (issuer: <strong className="mono">{enrollData.issuer}</strong>).
               </p>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 14 }}>
-                <span className="mono" style={{ fontSize: 12.5, padding: '6px 10px', borderRadius: 6, background: 'var(--chip)', border: '1px solid var(--line)' }}>
+                <span className="mono" style={{ fontSize: 12.5, padding: '6px 10px', borderRadius: 6, background: 'var(--chip)', border: '1px solid var(--line)', wordBreak: 'break-all' }}>
                   {enrollData.manualSecret}
                 </span>
                 <button type="button" className="btn alt sm" onClick={() => copyText(enrollData.manualSecret, 'Setup key')}>
@@ -326,7 +366,7 @@ export function SettingsPage() {
                 </button>
               </div>
               <form onSubmit={confirmMfaEnrollment} style={{ display: 'flex', alignItems: 'flex-end', gap: 10, flexWrap: 'wrap' }}>
-                <div className="fld" style={{ marginBottom: 0, width: 210 }}>
+                <div className="fld" style={{ marginBottom: 0, width: 210, maxWidth: '100%' }}>
                   <label htmlFor="enrollOtpCode">2. Enter 6-Digit Code</label>
                   <input
                     id="enrollOtpCode"
@@ -395,7 +435,7 @@ export function SettingsPage() {
 
             {mfaAction === 'REGEN' && (
               <form onSubmit={handleRegenerateBackupCodes} style={{ display: 'flex', alignItems: 'flex-end', gap: 10, flexWrap: 'wrap' }}>
-                <div className="fld" style={{ marginBottom: 0, width: 240 }}>
+                <div className="fld" style={{ marginBottom: 0, width: 240, maxWidth: '100%' }}>
                   <label htmlFor="regenCode">Confirm with 6-Digit Authenticator Code</label>
                   <input
                     id="regenCode"
@@ -420,7 +460,7 @@ export function SettingsPage() {
 
             {mfaAction === 'DISABLE' && (
               <form onSubmit={handleDisableMfa} style={{ display: 'flex', alignItems: 'flex-end', gap: 10, flexWrap: 'wrap' }}>
-                <div className="fld" style={{ marginBottom: 0, width: 260 }}>
+                <div className="fld" style={{ marginBottom: 0, width: 260, maxWidth: '100%' }}>
                   <label htmlFor="disableCode">Authenticator or Backup Code</label>
                   <input
                     id="disableCode"
@@ -447,8 +487,71 @@ export function SettingsPage() {
 
       <form onSubmit={save} style={{ display: 'grid', gap: 18 }}>
         <div className="card">
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', marginBottom: 10 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <Clock size={19} color="var(--dock)" />
+              <h3 style={{ margin: 0 }}>Admin Session Expiry (Idle Auto-Logout)</h3>
+            </div>
+            <span className="badge ok">
+              {idleTimeoutMinutes >= 60 && idleTimeoutMinutes % 60 === 0
+                ? `${idleTimeoutMinutes / 60} hr${idleTimeoutMinutes === 60 ? '' : 's'} idle`
+                : `${idleTimeoutMinutes} min idle`}
+            </span>
+          </div>
+          <p style={{ color: 'var(--mut)', fontSize: 13.5, marginBottom: 12 }}>
+            Automatically signs out inactive admin sessions on both the browser and server after the configured duration (1 to 1440 minutes).
+          </p>
+          {!idleTimeoutSchemaReady && (
+            <div className="alert warn">
+              <ShieldAlert size={15} style={{ verticalAlign: 'middle', marginRight: 6 }} />
+              Run <code className="mono">supabase/migrations/010_admin_session_idle_timeout.sql</code> in your Supabase SQL Editor to persist custom idle timeout values (currently using the 10-minute default).
+            </div>
+          )}
+          <div className="adm-grid-2" style={{ alignItems: 'end' }}>
+            <div className="fld" style={{ marginBottom: 0 }}>
+              <label htmlFor="adminIdleTimeoutMinutes">Idle Logout Timeout (minutes, 1–1440)</label>
+              <input
+                id="adminIdleTimeoutMinutes"
+                type="number"
+                min={1}
+                max={1440}
+                step={1}
+                required
+                value={idleTimeoutMinutes}
+                onChange={(e) => {
+                  const val = parseInt(e.target.value, 10);
+                  setIdleTimeoutMinutes(Number.isNaN(val) ? 10 : Math.min(1440, Math.max(1, val)));
+                }}
+              />
+            </div>
+            <div className="fld" style={{ marginBottom: 0 }}>
+              <label>Quick Presets</label>
+              <div className="adm-preset-row">
+                {[
+                  { label: '5m', mins: 5 },
+                  { label: '10m', mins: 10 },
+                  { label: '15m', mins: 15 },
+                  { label: '30m', mins: 30 },
+                  { label: '60m', mins: 60 },
+                  { label: '2h', mins: 120 },
+                ].map((preset) => (
+                  <button
+                    key={preset.mins}
+                    type="button"
+                    className={`btn alt sm ${idleTimeoutMinutes === preset.mins ? 'on' : ''}`}
+                    onClick={() => setIdleTimeoutMinutes(preset.mins)}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="card">
           <h3 style={{ marginBottom: 12 }}>Website Configuration</h3>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 12 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 240px), 1fr))', gap: 12 }}>
             <div className="fld"><label>Site Title</label><input required value={websiteConfig.site_title} onChange={(e) => setWebsiteConfig({ ...websiteConfig, site_title: e.target.value })} /></div>
             <div className="fld"><label>Nav Terminal Prompt</label><input required value={websiteConfig.brand_prompt_text} onChange={(e) => setWebsiteConfig({ ...websiteConfig, brand_prompt_text: e.target.value })} /></div>
             <div className="fld"><label>Hero Status Label</label><input required value={websiteConfig.hero_status_label} onChange={(e) => setWebsiteConfig({ ...websiteConfig, hero_status_label: e.target.value })} /></div>
@@ -467,7 +570,7 @@ export function SettingsPage() {
 
         <div className="card">
           <h3 style={{ marginBottom: 12 }}>ATS Resume PDF Configuration</h3>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+          <div className="adm-grid-2">
             <div className="fld"><label>PDF Filename Prefix</label><input required value={resumeConfig.filename_prefix} onChange={(e) => setResumeConfig({ ...resumeConfig, filename_prefix: e.target.value })} /></div>
             <div className="fld"><label>Optional Header Note</label><input value={resumeConfig.header_note} onChange={(e) => setResumeConfig({ ...resumeConfig, header_note: e.target.value })} /></div>
           </div>
