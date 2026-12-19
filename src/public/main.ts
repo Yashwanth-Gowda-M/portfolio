@@ -408,16 +408,18 @@ function renderPortfolio(D: PortfolioPayload) {
     if (D.education.length === 0) {
       eduEl.innerHTML = renderEmptyWindow('cat education.yaml', 'No education records published yet.');
     } else {
+      const eduCmd = 'cat education.yaml';
       eduEl.innerHTML = W(
-        'cat education.yaml',
-        `<div class="mu">apiVersion: v1<br>kind: ConfigMap</div><div class="k">data:</div>` +
+        eduCmd,
+        `<div class="term-blk"><div class="mu">apiVersion: v1<br>kind: ConfigMap</div><div class="k">data:</div></div>` +
           D.education
             .map(
               (e) =>
-                `<div style="margin-left:14px;padding:4px 0"><div><span class="o">- </span><span class="k">level:</span> <span class="s">"${E(e.level)}"</span></div><div style="margin-left:16px"><span class="k">institute:</span> <span class="s">"${E(e.institute)}"</span><br><span class="k">yearOfPassing:</span> <span class="o">${E(e.yop)}</span><br><span class="k">marks:</span> <span class="s">"${E(e.marks)}"</span></div></div>`
+                `<div class="term-blk" style="margin-left:14px;padding:4px 0"><div><span class="o">- </span><span class="k">level:</span> <span class="s">"${E(e.level)}"</span></div><div style="margin-left:16px"><span class="k">institute:</span> <span class="s">"${E(e.institute)}"</span><br><span class="k">yearOfPassing:</span> <span class="o">${E(e.yop)}</span><br><span class="k">marks:</span> <span class="s">"${E(e.marks)}"</span></div></div>`
             )
             .join('')
       );
+      animateTerminalOnScroll(eduEl, eduCmd, 180);
     }
   }
 
@@ -428,17 +430,19 @@ function renderPortfolio(D: PortfolioPayload) {
     if (D.certs.length === 0) {
       certEl.innerHTML = renderEmptyWindow('kubectl get secrets --type=certification', 'No certifications published yet.');
     } else {
+      const certCmd = 'kubectl get secrets --type=certification';
       const CC = '2.2fr 1.3fr .9fr .9fr .8fr .7fr';
       certEl.innerHTML = W(
-        'kubectl get secrets --type=certification',
-        `<div class="tr h" ${cx(CC)}><span>NAME</span><span>ISSUER</span><span>VALID-FROM</span><span>EXPIRES</span><span>STATUS</span><span>URL</span></div>` +
+        certCmd,
+        `<div class="tr h term-blk" ${cx(CC)}><span>NAME</span><span>ISSUER</span><span>VALID-FROM</span><span>EXPIRES</span><span>STATUS</span><span>URL</span></div>` +
           D.certs
             .map(
               (c) =>
-                `<div class="tr" ${cx(CC)}><span class="k">${E(c.name)}</span><span>${E(c.issuer)}</span><span>${E(fmt(c.from))}</span><span>${E(fe(c.to))}</span><span class="${certOk(c) ? 's' : 'bd'}">${certOk(c) ? 'Valid' : 'Expired'}</span>${lk(c.url, 'verify')}</div>`
+                `<div class="tr term-blk" ${cx(CC)}><span class="k">${E(c.name)}</span><span>${E(c.issuer)}</span><span>${E(fmt(c.from))}</span><span>${E(fe(c.to))}</span><span class="${certOk(c) ? 's' : 'bd'}">${certOk(c) ? 'Valid' : 'Expired'}</span>${lk(c.url, 'verify')}</div>`
             )
             .join('')
       );
+      animateTerminalOnScroll(certEl, certCmd, 140);
     }
   }
 
@@ -477,20 +481,22 @@ function renderPortfolio(D: PortfolioPayload) {
     if (D.achievements.length === 0) {
       achEl.innerHTML = renderEmptyWindow('kubectl get jobs --field-selector=status=Complete', 'No achievements published yet.');
     } else {
+      const achCmd = 'kubectl get jobs --field-selector=status=Complete';
       const AC = '1.5fr .8fr 3fr .8fr';
       achEl.innerHTML = W(
-        'kubectl get jobs --field-selector=status=Complete',
-        `<div class="tr h" ${cx(AC)}><span>NAME</span><span>COMPLETIONS</span><span>DESCRIPTION</span><span>PROOF</span></div>` +
+        achCmd,
+        `<div class="tr h term-blk" ${cx(AC)}><span>NAME</span><span>COMPLETIONS</span><span>DESCRIPTION</span><span>PROOF</span></div>` +
           D.achievements
             .map((a) => {
               const imgHref = safeHref(a.img);
               const proofEl = imgHref
                 ? `<a href="${E(imgHref)}" target="_blank" rel="noopener noreferrer"><img class="mi" src="${E(imgHref)}" alt=""></a>`
                 : lk(a.url, 'open');
-              return `<div class="tr" ${cx(AC)}><span class="k">${E(a.title)}</span><span class="s">${E(a.completions || '1/1')}</span><span class="mu">${E(a.desc)}</span><span>${proofEl}</span></div>`;
+              return `<div class="tr term-blk" ${cx(AC)}><span class="k">${E(a.title)}</span><span class="s">${E(a.completions || '1/1')}</span><span class="mu">${E(a.desc)}</span><span>${proofEl}</span></div>`;
             })
             .join('')
       );
+      animateTerminalOnScroll(achEl, achCmd, 160);
     }
   }
 
@@ -580,6 +586,7 @@ function renderContactForm() {
 
   bindContactForm();
   bindExperienceAutoExpand();
+  bindKubectlTypingAnimations();
 }
 
 function bindContactForm() {
@@ -732,6 +739,158 @@ function bindContactForm() {
       }
     }
   });
+}
+
+const activeTypeTimers = new WeakMap<HTMLElement, number>();
+
+function typeCommandText(el: HTMLElement, cmd: string) {
+  const prevTimer = activeTypeTimers.get(el);
+  if (prevTimer) {
+    clearTimeout(prevTimer);
+    activeTypeTimers.delete(el);
+  }
+  el.setAttribute('aria-label', cmd);
+  if (matchMedia('(prefers-reduced-motion:reduce)').matches) {
+    el.textContent = cmd;
+    return;
+  }
+  el.textContent = '';
+  const charDelay = Math.max(14, Math.min(28, Math.round(520 / Math.max(1, cmd.length))));
+  let i = 0;
+  const tick = () => {
+    el.textContent = cmd.slice(0, ++i);
+    if (i < cmd.length) {
+      const tid = window.setTimeout(tick, charDelay);
+      activeTypeTimers.set(el, tid);
+    } else {
+      activeTypeTimers.delete(el);
+    }
+  };
+  tick();
+}
+
+let cleanupKubectlTyping: (() => void) | null = null;
+
+function bindKubectlTypingAnimations() {
+  cleanupKubectlTyping?.();
+  cleanupKubectlTyping = null;
+
+  const fast = matchMedia('(prefers-reduced-motion:reduce)').matches;
+  const candidates = [
+    ...document.querySelectorAll<HTMLElement>('.wb b, h2 code'),
+  ].filter((el) => {
+    if (el.dataset.ktyped) return false;
+    const text = (el.textContent || '').trim();
+    return /^kubectl\b/.test(text);
+  });
+
+  const cleanups: Array<() => void> = [];
+
+  if (candidates.length) {
+    const observer = new IntersectionObserver(
+      (entries, obs) => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          const el = entry.target as HTMLElement;
+          obs.unobserve(el);
+          const cmd = el.dataset.kcmd || (el.textContent || '').trim();
+          if (cmd) typeCommandText(el, cmd);
+        }
+      },
+      { threshold: 0.15 }
+    );
+
+    for (const el of candidates) {
+      const cmd = (el.textContent || '').trim();
+      el.dataset.ktyped = '1';
+      el.dataset.kcmd = cmd;
+      el.setAttribute('aria-label', cmd);
+      if (fast) continue;
+      el.textContent = '';
+      observer.observe(el);
+    }
+
+    cleanups.push(() => observer.disconnect());
+  }
+
+  // Expandable describe-pod headers inside Work Experience Project Pods
+  const podDetails = [...document.querySelectorAll<HTMLDetailsElement>('#expPodList details.tr')];
+  for (const details of podDetails) {
+    const podCmdEl = details.querySelector<HTMLElement>('.pod-cmd');
+    if (!podCmdEl || podCmdEl.dataset.ktyped) continue;
+    const cmd = (podCmdEl.textContent || '').trim();
+    if (!/^kubectl\b/.test(cmd)) continue;
+    podCmdEl.dataset.ktyped = '1';
+    podCmdEl.dataset.kcmd = cmd;
+    podCmdEl.setAttribute('aria-label', cmd);
+    if (!fast) podCmdEl.style.minHeight = '1.5em';
+
+    const onToggle = () => {
+      if (details.open) {
+        typeCommandText(podCmdEl, cmd);
+      } else {
+        const t = activeTypeTimers.get(podCmdEl);
+        if (t) {
+          clearTimeout(t);
+          activeTypeTimers.delete(podCmdEl);
+        }
+      }
+    };
+    details.addEventListener('toggle', onToggle);
+    if (details.open) onToggle();
+    cleanups.push(() => details.removeEventListener('toggle', onToggle));
+  }
+
+  cleanupKubectlTyping = () => {
+    cleanups.forEach((fn) => fn());
+  };
+}
+
+function animateTerminalOnScroll(container: HTMLElement, cmd: string, staggerMs: number) {
+  const cmdEl = container.querySelector<HTMLElement>('.wb b');
+  const blocks = [...container.querySelectorAll<HTMLElement>('.term-blk')];
+  if (!blocks.length) return;
+
+  if (cmdEl) {
+    cmdEl.dataset.ktyped = '1';
+    cmdEl.dataset.kcmd = cmd;
+    cmdEl.setAttribute('aria-label', cmd);
+  }
+
+  if (matchMedia('(prefers-reduced-motion:reduce)').matches || !cmdEl) {
+    blocks.forEach((b) => b.classList.add('on'));
+    return;
+  }
+
+  cmdEl.textContent = '';
+  const charDelay = Math.max(14, Math.min(28, Math.round(520 / Math.max(1, cmd.length))));
+
+  const run = () => {
+    let i = 0;
+    const typeCmd = () => {
+      cmdEl.textContent = cmd.slice(0, ++i);
+      if (i < cmd.length) {
+        window.setTimeout(typeCmd, charDelay);
+      } else {
+        blocks.forEach((blk, j) => {
+          window.setTimeout(() => {
+            requestAnimationFrame(() => blk.classList.add('on'));
+          }, j * staggerMs);
+        });
+      }
+    };
+    typeCmd();
+  };
+
+  new IntersectionObserver(
+    (entries, obs) => {
+      if (entries.some((x) => x.isIntersecting)) {
+        obs.disconnect();
+        run();
+      }
+    },
+    { threshold: 0.15 }
+  ).observe(container);
 }
 
 let cleanupExpAutoExpand: (() => void) | null = null;
@@ -1558,6 +1717,7 @@ async function boot() {
     }
     renderContactForm();
     bindMotionAndLabels('', 0, 0);
+    bindKubectlTypingAnimations();
   }
 }
 
