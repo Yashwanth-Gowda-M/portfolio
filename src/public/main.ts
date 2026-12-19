@@ -298,7 +298,7 @@ function renderPortfolio(D: PortfolioPayload) {
                 `<details class="tr"><summary ${cx(EC)}><span class="mu">${exs.length - i}</span><span class="k">${E(e.role)}</span><span>${E(e.company)}</span><span>${E(fmt(e.from))}</span><span>${E(fmt(e.to))}</span><span>${E(dur(e))}</span><span class="${e.to ? 'mu' : 's'}">${e.to ? 'Completed' : 'Active'}</span></summary><div class="dd"><div class="dl">Responsibilities</div><ul>${e.roles.map((r) => `<li>${E(r)}</li>`).join('')}</ul><div class="dl">Tech stack</div><div class="sk">${e.skills.map((s) => `<span class="pill">${E(s)}</span>`).join('')}</div></div></details>`
             )
             .join('') +
-          `<div class="mu" style="padding-top:10px"># click a revision to expand responsibilities · total ${totalYrs} years</div>`
+          `<div class="mu" style="padding-top:10px"># hover, scroll, or click a revision to expand responsibilities · total ${totalYrs} years</div>`
       );
     }
   }
@@ -396,7 +396,7 @@ function renderPortfolio(D: PortfolioPayload) {
               )} -n work-experience</div>${topMetaHtml}${overviewHtml}${eventsHtml}</div></div></details>`;
             })
             .join('') +
-          `<div class="mu" style="padding-top:10px"># click a pod to inspect overview &amp; events · ${workProjects.length} pod${workProjects.length === 1 ? '' : 's'}</div>`
+          `<div class="mu" style="padding-top:10px"># hover, scroll, or click a pod to inspect overview &amp; events · ${workProjects.length} pod${workProjects.length === 1 ? '' : 's'}</div>`
       );
     }
   }
@@ -579,6 +579,7 @@ function renderContactForm() {
   );
 
   bindContactForm();
+  bindExperienceAutoExpand();
 }
 
 function bindContactForm() {
@@ -731,6 +732,218 @@ function bindContactForm() {
       }
     }
   });
+}
+
+let cleanupExpAutoExpand: (() => void) | null = null;
+
+function bindExperienceAutoExpand() {
+  cleanupExpAutoExpand?.();
+  cleanupExpAutoExpand = null;
+
+  const containers = [$('#expList'), $('#expPodList')].filter((el): el is HTMLElement => Boolean(el));
+  if (!containers.length) return;
+
+  const canHover = matchMedia('(hover: hover) and (pointer: fine)').matches;
+  const cleanups: Array<() => void> = [];
+  const controllers: Array<{ evaluateScroll: () => void }> = [];
+
+  for (const container of containers) {
+    const items = [...container.querySelectorAll<HTMLDetailsElement>('details.tr')];
+    if (!items.length) continue;
+
+    let hoverTimer = 0;
+    let lastSwitchAt = 0;
+    let isPointerInside = false;
+    let pointerMovedAt = 0;
+    let lastScrollTarget: HTMLDetailsElement | null = null;
+    let suppressedItem: HTMLDetailsElement | null = null;
+
+    const closeAllExcept = (target: HTMLDetailsElement | null, preserveAnchor: boolean) => {
+      const openSiblings = items.filter((d) => d.open && d !== target);
+      if (!openSiblings.length && (!target || target.open)) return false;
+
+      let beforeTop = 0;
+      let hasOpenAbove = false;
+      if (preserveAnchor && target) {
+        beforeTop = target.getBoundingClientRect().top;
+        const targetIdx = items.indexOf(target);
+        hasOpenAbove = openSiblings.some((sib) => items.indexOf(sib) < targetIdx);
+      }
+
+      openSiblings.forEach((sib) => {
+        sib.open = false;
+      });
+      if (target && !target.open) {
+        target.open = true;
+      }
+
+      if (preserveAnchor && target && hasOpenAbove) {
+        const delta = target.getBoundingClientRect().top - beforeTop;
+        if (Math.abs(delta) > 1) {
+          window.scrollBy({ top: delta, behavior: 'instant' });
+        }
+      }
+
+      lastSwitchAt = performance.now();
+      return true;
+    };
+
+    const activate = (target: HTMLDetailsElement, source: 'hover' | 'scroll' | 'click') => {
+      if (source !== 'click') {
+        if (target.open) {
+          // Ensure only one item stays open even if browser state drifted.
+          if (items.some((d) => d.open && d !== target)) {
+            closeAllExcept(target, true);
+          }
+          return;
+        }
+        if (suppressedItem === target) return;
+      } else {
+        suppressedItem = null;
+      }
+
+      closeAllExcept(target, true);
+    };
+
+    const onPointerEnterContainer = () => {
+      isPointerInside = true;
+    };
+    const onPointerMoveContainer = () => {
+      isPointerInside = true;
+      pointerMovedAt = performance.now();
+    };
+    const onPointerLeaveContainer = () => {
+      isPointerInside = false;
+      clearTimeout(hoverTimer);
+    };
+
+    if (canHover) {
+      container.addEventListener('pointerenter', onPointerEnterContainer);
+      container.addEventListener('pointermove', onPointerMoveContainer, { passive: true });
+      container.addEventListener('pointerleave', onPointerLeaveContainer);
+      cleanups.push(() => {
+        clearTimeout(hoverTimer);
+        container.removeEventListener('pointerenter', onPointerEnterContainer);
+        container.removeEventListener('pointermove', onPointerMoveContainer);
+        container.removeEventListener('pointerleave', onPointerLeaveContainer);
+      });
+    }
+
+    for (const item of items) {
+      const summary = item.querySelector('summary');
+      if (!summary) continue;
+
+      const onSummaryClick = (e: Event) => {
+        e.preventDefault();
+        clearTimeout(hoverTimer);
+        if (item.open) {
+          item.open = false;
+          suppressedItem = item;
+          lastSwitchAt = performance.now();
+        } else {
+          activate(item, 'click');
+        }
+      };
+
+      summary.addEventListener('click', onSummaryClick);
+      cleanups.push(() => summary.removeEventListener('click', onSummaryClick));
+
+      if (canHover) {
+        const onItemEnter = () => {
+          // Ignore hover re-entry fired purely because the user just clicked to close this row.
+          if (suppressedItem === item && performance.now() - lastSwitchAt < 350) return;
+          clearTimeout(hoverTimer);
+          hoverTimer = window.setTimeout(() => {
+            suppressedItem = null;
+            activate(item, 'hover');
+          }, 90);
+        };
+        const onItemLeave = () => {
+          clearTimeout(hoverTimer);
+          if (suppressedItem === item) suppressedItem = null;
+        };
+        item.addEventListener('pointerenter', onItemEnter);
+        item.addEventListener('pointerleave', onItemLeave);
+        cleanups.push(() => {
+          item.removeEventListener('pointerenter', onItemEnter);
+          item.removeEventListener('pointerleave', onItemLeave);
+        });
+      }
+    }
+
+    const evaluateScroll = () => {
+      const now = performance.now();
+      // Let active mouse movement control the hovered row without scroll fighting it.
+      if (isPointerInside && now - pointerMovedAt < 650) return;
+      if (now - lastSwitchAt < 180) return;
+
+      const winRect = container.getBoundingClientRect();
+      if (winRect.bottom < 80 || winRect.top > innerHeight - 80) return;
+
+      const firstRect = items[0].getBoundingClientRect();
+      const lastRect = items[items.length - 1].getBoundingClientRect();
+      const probeY = Math.max(150, Math.min(innerHeight * 0.45, innerHeight - 160));
+
+      if (probeY < firstRect.top - 48 || probeY > lastRect.bottom + 48) {
+        lastScrollTarget = null;
+        return;
+      }
+
+      // Prefer the item whose full box spans the probe line; fallback to nearest summary center.
+      let target: HTMLDetailsElement | null = null;
+      for (const item of items) {
+        const r = item.getBoundingClientRect();
+        if (r.top <= probeY && r.bottom >= probeY) {
+          target = item;
+          break;
+        }
+      }
+
+      if (!target) {
+        let bestDist = Infinity;
+        for (const item of items) {
+          const sum = item.querySelector('summary') || item;
+          const r = sum.getBoundingClientRect();
+          const dist = Math.abs(r.top + r.height / 2 - probeY);
+          if (dist < bestDist) {
+            bestDist = dist;
+            target = item;
+          }
+        }
+      }
+
+      if (!target) return;
+
+      if (lastScrollTarget && lastScrollTarget !== target && suppressedItem === lastScrollTarget) {
+        suppressedItem = null;
+      }
+      lastScrollTarget = target;
+
+      activate(target, 'scroll');
+    };
+
+    controllers.push({ evaluateScroll });
+  }
+
+  let scrollRaf = 0;
+  const onScroll = () => {
+    cancelAnimationFrame(scrollRaf);
+    scrollRaf = requestAnimationFrame(() => {
+      controllers.forEach((c) => c.evaluateScroll());
+    });
+  };
+
+  window.addEventListener('scroll', onScroll, { passive: true });
+  window.addEventListener('resize', onScroll, { passive: true });
+  cleanups.push(() => {
+    cancelAnimationFrame(scrollRaf);
+    window.removeEventListener('scroll', onScroll);
+    window.removeEventListener('resize', onScroll);
+  });
+
+  cleanupExpAutoExpand = () => {
+    cleanups.forEach((fn) => fn());
+  };
 }
 
 let projectsResizeObserver: ResizeObserver | null = null;
