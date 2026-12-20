@@ -255,7 +255,9 @@ function AdminAppShell() {
       'touchstart',
       'pointerdown',
     ];
-    events.forEach((evt) => window.addEventListener(evt, onActivity, { passive: true }));
+    events.forEach((evt) =>
+      window.addEventListener(evt, onActivity, evt === 'scroll' ? { passive: true, capture: true } : { passive: true })
+    );
     window.addEventListener('focus', checkAndEnforceIdle);
     document.addEventListener('visibilitychange', onVisibility);
     window.addEventListener('admin-session-expired', onSessionExpired);
@@ -264,7 +266,9 @@ function AdminAppShell() {
     const timer = window.setInterval(checkAndEnforceIdle, 5000);
 
     return () => {
-      events.forEach((evt) => window.removeEventListener(evt, onActivity));
+      events.forEach((evt) =>
+        window.removeEventListener(evt, onActivity, evt === 'scroll' ? { capture: true } : undefined)
+      );
       window.removeEventListener('focus', checkAndEnforceIdle);
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('admin-session-expired', onSessionExpired);
