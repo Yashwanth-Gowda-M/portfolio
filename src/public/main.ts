@@ -216,7 +216,7 @@ function renderPortfolio(D: PortfolioPayload) {
 
   // Hero terminal readout
   (() => {
-    const cmd = `kubectl describe engineer ${slug}`;
+    const cmd = `kubectl describe engineer/${slug}`;
     const out = $('#tout');
     const c = $('#tcmd');
     if (!out || !c) return;
@@ -263,22 +263,43 @@ function renderPortfolio(D: PortfolioPayload) {
   const aboutEl = $('#about');
   if (aboutEl) {
     const summaryText = D.intro || 'No professional summary published yet.';
+    const totalCerts = D.certs.length;
+    const expRatio = totalYrs > 0 ? Math.min(1, Math.max(0.35, totalYrs / 4)) : 0;
+    const projRatio = projectsCount > 0 ? Math.min(1, 0.72 + Math.min(0.28, projectsCount * 0.04)) : 0;
+    const certRatio = totalCerts > 0 ? okc / totalCerts : 0;
     aboutEl.innerHTML =
-      `<h2 class="rv">About me<code>kubectl describe</code></h2><p class="sub rv">Live metrics queried from Supabase PostgreSQL.</p><div class="grid">` +
-      W(
-        `kubectl describe engineer ${slug}`,
-        `<div class="kv"><span class="k">Name:</span><span>${E(D.profile?.name || '—')}</span></div>` +
-          `<div class="kv"><span class="k">Role:</span><span>${E(D.profile?.title || '—')}</span></div>` +
-          `<div class="kv"><span class="k">Location:</span><span>${E(locationText)}</span></div>` +
-          `<div class="kv"><span class="k">Summary:</span><span id="sumBox" class="sg"><span class="sg1">${E(summaryText)}</span><span class="sg2"><span id="sumT"></span><span class="cur" id="sumC"></span></span></span></div>`
-      ) +
-      W(
-        'kubectl top engineer',
-        `<div class="kv"><span class="mu">EXPERIENCE</span><div><span class="o"><span id="mYears">0</span> yrs</span><div class="bar"><span data-w="${Math.min(100, (totalYrs / 15) * 100)}"></span></div></div></div>` +
-          `<div class="kv"><span class="mu">PROJECTS</span><div><span class="o"><span id="mProj">0</span>+ delivered</span><div class="bar"><span data-w="${Math.min(100, projectsCount * 2)}"></span></div></div></div>` +
-          `<div class="kv"><span class="mu">CERTS VALID</span><div><span class="o">${okc}/${D.certs.length}</span><div class="bar"><span data-w="${D.certs.length ? (okc / D.certs.length) * 100 : 0}"></span></div></div></div>`
-      ) +
-      `</div>`;
+      `<h2 class="rv">About me<code>kubectl describe</code></h2><p class="sub rv">Live metrics queried from Supabase PostgreSQL.</p><div class="ab-grid">` +
+      `<div class="win card ab-term rv"><div class="wb"><i></i><i></i><i></i><b>${E(`kubectl describe engineer/${slug}`)}</b></div><div class="wc">` +
+      `<div class="kv"><span class="k">Name:</span><span>${E(D.profile?.name || '—')}</span></div>` +
+      `<div class="kv"><span class="k">Role:</span><span>${E(D.profile?.title || '—')}</span></div>` +
+      `<div class="kv"><span class="k">Location:</span><span>${E(locationText)}</span></div>` +
+      `<div class="kv"><span class="k">Summary:</span><span id="sumBox" class="sg"><span class="sg1">${E(summaryText)}</span><span class="sg2"><span id="sumT"></span><span class="cur" id="sumC"></span></span></span></div>` +
+      `</div></div>` +
+      `<div class="card em-card rv">` +
+      `<div class="em-head">` +
+      `<div class="em-title"><svg class="em-pulse" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12h4l3-7 4 14 3-7h6"/></svg><span>Engineer metrics</span></div>` +
+      `<span class="em-live"><i></i>Live</span>` +
+      `</div>` +
+      `<div class="em-grid">` +
+      `<div class="em-item em-blue">` +
+      `<div class="em-ico em-ico-clock" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path class="em-hand" d="M12 7v5l3.5 2"/></svg></div>` +
+      `<div class="em-val"><span id="mYears" data-to="${totalYrs}" data-dec="1">0.0</span><small class="em-unit">yrs</small></div>` +
+      `<div class="em-lbl">Experience</div>` +
+      `<div class="em-bar"><span style="--p:${expRatio.toFixed(3)}"></span></div>` +
+      `</div>` +
+      `<div class="em-item em-teal">` +
+      `<div class="em-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l4 2.2v4.4L12 11.8 8 9.6V5.2L12 3z"/><path d="M8 5.2L12 7.4l4-2.2M12 7.4v4.4"/><path d="M7.5 11l4 2.2v4.4l-4 2.2-4-2.2v-4.4L7.5 11z"/><path d="M3.5 13.2l4 2.2 4-2.2M7.5 15.4v4.4"/><path d="M16.5 11l4 2.2v4.4l-4 2.2-4-2.2v-4.4L16.5 11z"/><path d="M12.5 13.2l4 2.2 4-2.2M16.5 15.4v4.4"/></svg></div>` +
+      `<div class="em-val"><span id="mProj" data-to="${projectsCount}" data-dec="0">0</span><span class="em-plus">+</span></div>` +
+      `<div class="em-lbl">Projects delivered</div>` +
+      `<div class="em-bar"><span style="--p:${projRatio.toFixed(3)}"></span></div>` +
+      `</div>` +
+      `<div class="em-item em-green">` +
+      `<div class="em-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 1.5 2.3-.2.9 2.1 2.1.9-.2 2.3L20.4 12l-1.5 1.8.2 2.3-2.1.9-.9 2.1-2.3-.2L12 20.4l-1.8-1.5-2.3.2-.9-2.1-2.1-.9.2-2.3L3.6 12l1.5-1.8-.2-2.3 2.1-.9.9-2.1 2.3.2L12 3z" transform="translate(0 -1.5) scale(.92)" style="transform-origin:12px 12px"/><path d="M12 7.3l.9 1.8 2 .3-1.45 1.4.35 2-1.8-.95-1.8.95.35-2L9.1 9.4l2-.3L12 7.3z"/><path d="M8.5 15.6L7 21.5l5-2.2 5 2.2-1.5-5.9"/></svg></div>` +
+      `<div class="em-val"><span id="mCerts" data-to="${okc}" data-dec="0">0</span><span class="em-denom">/${totalCerts}</span></div>` +
+      `<div class="em-lbl">Valid certs</div>` +
+      `<div class="em-bar"><span style="--p:${certRatio.toFixed(3)}"></span></div>` +
+      `</div>` +
+      `</div></div></div>`;
   }
 
   // Experience
@@ -1212,19 +1233,53 @@ function bindMotionAndLabels(introText: string, totalYrs: number, projectsCount:
   );
   document.querySelectorAll('.rv').forEach((n) => io.observe(n));
 
-  const count = (el: HTMLElement | null, to: number, dec: number) => {
+  const reduceMotion = matchMedia('(prefers-reduced-motion:reduce)').matches;
+  const count = (el: HTMLElement | null, to: number, dec: number, delay = 0) => {
     if (!el) return;
-    let s: number | null = null;
-    const f = (t: number) => {
-      s = s || t;
-      const p = Math.min((t - s) / 1000, 1);
-      el.textContent = (to * p).toFixed(dec);
-      if (p < 1) requestAnimationFrame(f);
-    };
-    requestAnimationFrame(f);
+    if (reduceMotion) {
+      el.textContent = to.toFixed(dec);
+      return;
+    }
+    window.setTimeout(() => {
+      let s: number | null = null;
+      const durMs = 1100;
+      const f = (t: number) => {
+        if (s === null) s = t;
+        const p = Math.min((t - s) / durMs, 1);
+        const eased = 1 - Math.pow(1 - p, 3);
+        el.textContent = (to * eased).toFixed(dec);
+        if (p < 1) requestAnimationFrame(f);
+        else el.textContent = to.toFixed(dec);
+      };
+      requestAnimationFrame(f);
+    }, delay);
   };
-  count($('#mYears'), totalYrs, 1);
-  count($('#mProj'), projectsCount, 0);
+
+  const runCounters = () => {
+    const mYearsEl = $('#mYears');
+    const mProjEl = $('#mProj');
+    const mCertsEl = $('#mCerts');
+    count(mYearsEl, mYearsEl?.dataset.to ? Number(mYearsEl.dataset.to) : totalYrs, 1, 120);
+    count(mProjEl, mProjEl?.dataset.to ? Number(mProjEl.dataset.to) : projectsCount, 0, 220);
+    if (mCertsEl) {
+      count(mCertsEl, mCertsEl.dataset.to ? Number(mCertsEl.dataset.to) : 0, 0, 320);
+    }
+  };
+
+  const emCard = $('.em-card');
+  if (emCard && !reduceMotion) {
+    new IntersectionObserver(
+      (es, o) => {
+        if (es[0]?.isIntersecting) {
+          o.disconnect();
+          runCounters();
+        }
+      },
+      { threshold: 0.25 }
+    ).observe(emCard);
+  } else {
+    runCounters();
+  }
 
   if (!matchMedia('(prefers-reduced-motion:reduce)').matches) {
     document.querySelectorAll<HTMLElement>('.tilt').forEach((c) => {
