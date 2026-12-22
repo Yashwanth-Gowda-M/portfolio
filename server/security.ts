@@ -40,13 +40,53 @@ export function safeTimingEqual(a: string, b: string): boolean {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
+function sanitizeHostHeader(raw: string | string[] | undefined): string {
+  const val = (Array.isArray(raw) ? raw[0] : raw || '').split(',')[0].trim().toLowerCase();
+  if (!val || !/^[a-z0-9.-]+(:\d{1,5})?$/.test(val)) return '';
+  return val;
+}
+
+function getExpectedRequestOrigins(req: Request): string[] {
+  const origins = new Set<string>();
+  const directHost = sanitizeHostHeader(req.headers.host);
+  const xfHost = sanitizeHostHeader(req.headers['x-forwarded-host']);
+  const xfProtoRaw = (Array.isArray(req.headers['x-forwarded-proto'])
+    ? req.headers['x-forwarded-proto'][0]
+    : req.headers['x-forwarded-proto'] || ''
+  )
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  const inferredProto = xfProtoRaw === 'http' || xfProtoRaw === 'https'
+    ? xfProtoRaw
+    : req.secure
+      ? 'https'
+      : 'http';
+
+  const hosts = [directHost, xfHost].filter(Boolean);
+  for (const h of hosts) {
+    origins.add(`${inferredProto}://${h}`);
+    if (process.env.VERCEL_URL || xfProtoRaw === 'https') {
+      origins.add(`https://${h}`);
+    }
+  }
+  const vercelUrl = (process.env.VERCEL_URL || '').trim().toLowerCase();
+  if (vercelUrl) {
+    const normalized = vercelUrl.startsWith('http') ? vercelUrl : `https://${vercelUrl}`;
+    try {
+      origins.add(new URL(normalized).origin);
+    } catch {
+      // ignore invalid VERCEL_URL
+    }
+  }
+  return Array.from(origins);
+}
+
 export function getClientMeta(req: Request) {
-  const fwd = req.headers['x-forwarded-for'];
-  const ip = Array.isArray(fwd)
-    ? fwd[0]
-    : typeof fwd === 'string'
-      ? fwd.split(',')[0].trim()
-      : req.socket?.remoteAddress || '';
+  // Rely on Express trust proxy (set to 1) via req.ip instead of unconditionally parsing raw X-Forwarded-For
+  const trustedIp = typeof req.ip === 'string' && req.ip.trim() ? req.ip.trim() : '';
+  const fallbackIp = req.socket?.remoteAddress || '';
+  const ip = trustedIp || fallbackIp;
   const userAgent = String(req.headers['user-agent'] || '').slice(0, 500);
   return {
     ipAddress: ip.slice(0, 100),
@@ -54,8 +94,9 @@ export function getClientMeta(req: Request) {
   };
 }
 
-// Sliding-window in-memory rate limiter (complemented by DB checks on OTP cooldowns)
+// Sliding-window in-memory rate limiter (L1 guard + graceful fallback when DB RPC is unavailable)
 const rateBuckets = new Map<string, number[]>();
+let distributedRateWarned = false;
 
 export function checkRateLimit(key: string, maxRequests: number, windowMs: number): { allowed: boolean; retryAfterSec: number } {
   const now = Date.now();
@@ -77,6 +118,56 @@ export function checkRateLimit(key: string, maxRequests: number, windowMs: numbe
     }
   }
   return { allowed: true, retryAfterSec: 0 };
+}
+
+export async function checkDistributedRateLimit(
+  key: string,
+  maxRequests: number,
+  windowMs: number
+): Promise<{ allowed: boolean; retryAfterSec: number }> {
+  // Fast in-memory L1 protection
+  const local = checkRateLimit(key, maxRequests, windowMs);
+  if (!local.allowed) {
+    return local;
+  }
+
+  if (!isSupabaseConfigured()) {
+    return local;
+  }
+
+  const windowSeconds = Math.max(1, Math.ceil(windowMs / 1000));
+  try {
+    const supabase = getSupabaseAdmin();
+    const { data, error } = await supabase.rpc('consume_rate_limit', {
+      p_bucket_key: key.slice(0, 256),
+      p_max_requests: maxRequests,
+      p_window_seconds: windowSeconds,
+    });
+
+    if (error) {
+      if (!distributedRateWarned) {
+        distributedRateWarned = true;
+        console.warn('[RATE LIMIT] Distributed RPC unavailable; falling back to in-memory limiter.');
+      }
+      return local;
+    }
+
+    const row = Array.isArray(data) ? data[0] : data;
+    if (row && typeof row === 'object' && 'allowed' in row) {
+      const allowed = Boolean((row as { allowed?: unknown }).allowed);
+      const retryRaw = Number((row as { retry_after_seconds?: unknown }).retry_after_seconds || 0);
+      return {
+        allowed,
+        retryAfterSec: allowed ? 0 : Math.max(1, Number.isFinite(retryRaw) ? retryRaw : windowSeconds),
+      };
+    }
+  } catch {
+    if (!distributedRateWarned) {
+      distributedRateWarned = true;
+      console.warn('[RATE LIMIT] Distributed RPC error; falling back to in-memory limiter.');
+    }
+  }
+  return local;
 }
 
 function isHttpsRequest(req: Request): boolean {
@@ -112,29 +203,67 @@ export function clearAuthCookie(req: Request, res: Response, name: string) {
 }
 
 export function verifyCsrfOrigin(req: Request, res: Response, next: NextFunction) {
+  const expectedOrigins = getExpectedRequestOrigins(req);
+  const originHeader = req.headers.origin;
+  const refererHeader = req.headers.referer;
+
+  // Safe CORS policy: never emit wildcard ACAO; echo only exact trusted origins with Vary: Origin
+  if (typeof originHeader === 'string' && originHeader.trim()) {
+    try {
+      const parsedOrigin = new URL(originHeader.trim()).origin;
+      if (expectedOrigins.includes(parsedOrigin)) {
+        res.setHeader('Vary', 'Origin');
+      }
+    } catch {
+      // handled below for state-changing requests
+    }
+  }
+
   if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
     return next();
   }
-  const origin = req.headers.origin;
-  const host = req.headers['x-forwarded-host'] || req.headers.host;
-  const requestedWith = req.headers['x-requested-with'];
-  if (origin && host) {
+
+  const requestedWith = String(req.headers['x-requested-with'] || '');
+  const hasBearerAuth = typeof req.headers.authorization === 'string' && req.headers.authorization.startsWith('Bearer ');
+  const hasAdminCookie = typeof req.cookies?.[ADMIN_COOKIE_NAME] === 'string' && req.cookies[ADMIN_COOKIE_NAME].length > 0;
+  const isAdminRoute = req.originalUrl.startsWith('/api/admin');
+
+  // 1. Strict complete-origin validation (protocol + hostname + port) whenever Origin header is present
+  if (typeof originHeader === 'string' && originHeader.trim()) {
     try {
-      const originHost = new URL(String(origin)).host;
-      const expectedHosts = String(host)
-        .split(',')
-        .map((h) => h.trim());
-      if (expectedHosts.includes(originHost)) {
+      const parsedOrigin = new URL(originHeader.trim()).origin;
+      if (expectedOrigins.includes(parsedOrigin)) {
         return next();
       }
+      return res.status(403).json({ error: 'Cross-origin request blocked.' });
     } catch {
-      return res.status(403).json({ error: 'Invalid request origin' });
+      return res.status(403).json({ error: 'Invalid request origin.' });
     }
-    return res.status(403).json({ error: 'Cross-origin request blocked' });
   }
-  if (requestedWith === 'XMLHttpRequest' || req.headers.authorization?.startsWith('Bearer ')) {
+
+  // 2. If Origin is missing, check Referer complete origin if present
+  if (typeof refererHeader === 'string' && refererHeader.trim()) {
+    try {
+      const parsedReferer = new URL(refererHeader.trim()).origin;
+      if (!expectedOrigins.includes(parsedReferer)) {
+        return res.status(403).json({ error: 'Cross-origin request blocked.' });
+      }
+      return next();
+    } catch {
+      return res.status(403).json({ error: 'Invalid request referrer.' });
+    }
+  }
+
+  // 3. Explicit CSRF header or Bearer auth (cannot be sent cross-site without CORS preflight)
+  if (requestedWith === 'XMLHttpRequest' || hasBearerAuth) {
     return next();
   }
+
+  // 4. Reject cookie-authenticated admin state-changing requests missing both Origin/Referer and CSRF header
+  if (hasAdminCookie && isAdminRoute) {
+    return res.status(403).json({ error: 'CSRF validation failed: missing request origin.' });
+  }
+
   return next();
 }
 

@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { config, getIntegrationStatus } from '../config.js';
+import { config, getIntegrationStatus, validateRequiredEnv } from '../config.js';
 import { getSupabaseAdmin } from '../supabase.js';
 import {
   generateSessionToken,
@@ -11,7 +11,7 @@ import {
   safeTimingEqual,
   setCachedAdminIdleTimeoutSeconds,
 } from '../security.js';
-import { decryptSecret, encryptSecret, isMfaEncryptionReady } from '../mfaCrypto.js';
+import { decryptSecret, encryptSecret, getMfaEncryptionMetadata, isMfaEncryptionReady } from '../mfaCrypto.js';
 import {
   generateBackupCodes,
   generateQrCodeDataUrl,
@@ -22,6 +22,17 @@ import {
 
 export const adminOpsRouter = Router();
 adminOpsRouter.use(requireAdminAuth);
+
+// Authenticated readiness & environment diagnostics (moved off public /api/health)
+adminOpsRouter.get('/health', (_req, res) => {
+  res.json({
+    ok: true,
+    integrations: getIntegrationStatus(),
+    envValidation: validateRequiredEnv(),
+    mfaEncryption: getMfaEncryptionMetadata(),
+    timestamp: new Date().toISOString(),
+  });
+});
 
 // Admin Dashboard Overview
 adminOpsRouter.get('/overview', async (_req, res) => {
@@ -179,6 +190,7 @@ adminOpsRouter.get('/settings', async (req, res) => {
       issuer: siteRes.data?.site_title || 'Portfolio Control Plane',
       schemaReady: mfaSchemaReady,
       encryptionReady: isMfaEncryptionReady(),
+      encryptionMode: getMfaEncryptionMetadata().mode,
     },
   });
 });
@@ -307,7 +319,7 @@ const mfaDisableSchema = z.object({
 
 adminOpsRouter.post('/settings/mfa/enroll/start', async (req, res) => {
   if (!isMfaEncryptionReady()) {
-    return res.status(503).json({ error: 'Server encryption key is unavailable. Ensure SUPABASE_SERVICE_ROLE_KEY is set.' });
+    return res.status(503).json({ error: 'Server MFA encryption key is currently unavailable.' });
   }
 
   const parsed = mfaEnrollStartSchema.safeParse(req.body || {});

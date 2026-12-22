@@ -1,15 +1,62 @@
 import { Router } from 'express';
-import { config, getIntegrationStatus, validateRequiredEnv } from '../config.js';
+import { config } from '../config.js';
 import { getPublicSupabaseConfig, getSupabaseAdmin, isSupabaseConfigured } from '../supabase.js';
 
 export const publicRouter = Router();
 
+export interface PublicWebsiteConfigDto {
+  site_title: string;
+  site_description: string;
+  brand_prompt_text: string;
+  hero_status_label: string;
+  contact_subtitle: string;
+  footer_text: string;
+  default_theme: 'dark' | 'light';
+}
+
+export interface PublicResumeConfigDto {
+  filename_prefix: string;
+  include_sections: Record<string, boolean>;
+  header_note: string;
+  ats_footer: string;
+}
+
+export function toPublicWebsiteConfig(row: Record<string, unknown> | null | undefined): PublicWebsiteConfigDto | null {
+  if (!row) return null;
+  const theme = row.default_theme === 'light' ? 'light' : 'dark';
+  return {
+    site_title: String(row.site_title || ''),
+    site_description: String(row.site_description || ''),
+    brand_prompt_text: String(row.brand_prompt_text || ''),
+    hero_status_label: String(row.hero_status_label || ''),
+    contact_subtitle: String(row.contact_subtitle || ''),
+    footer_text: String(row.footer_text || ''),
+    default_theme: theme,
+  };
+}
+
+export function toPublicResumeConfig(row: Record<string, unknown> | null | undefined): PublicResumeConfigDto | null {
+  if (!row) return null;
+  const rawInc = row.include_sections;
+  const includeSections: Record<string, boolean> = {};
+  if (rawInc && typeof rawInc === 'object' && !Array.isArray(rawInc)) {
+    for (const [k, v] of Object.entries(rawInc as Record<string, unknown>)) {
+      includeSections[k] = Boolean(v);
+    }
+  }
+  return {
+    filename_prefix: String(row.filename_prefix || ''),
+    include_sections: includeSections,
+    header_note: String(row.header_note || ''),
+    ats_footer: String(row.ats_footer || ''),
+  };
+}
+
+// Public liveness check — intentionally excludes env var names, integration flags, and internal diagnostics.
 publicRouter.get('/health', (_req, res) => {
-  const envValidation = validateRequiredEnv();
   res.json({
     ok: true,
-    integrations: getIntegrationStatus(),
-    envValidation,
+    status: 'healthy',
     timestamp: new Date().toISOString(),
   });
 });
@@ -29,7 +76,7 @@ publicRouter.get('/public-config', async (_req, res) => {
         .maybeSingle();
       if (siteCfg?.site_title) siteName = siteCfg.site_title;
     } catch {
-      // Non-fatal; public portfolio loader handles DB readiness reporting
+      // Non-fatal fallback to default site name
     }
   }
 
@@ -37,15 +84,15 @@ publicRouter.get('/public-config', async (_req, res) => {
     supabase: supabasePublic,
     siteName,
     otpResendCooldownSeconds: config.otpResendCooldownSeconds,
-    integrations: getIntegrationStatus(),
   });
 });
 
 publicRouter.get('/portfolio', async (_req, res) => {
+  const requestId = String(res.locals.requestId || 'unknown');
   if (!isSupabaseConfigured()) {
     return res.status(503).json({
       configured: false,
-      error: 'Supabase is not configured. Please provide NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY.',
+      error: 'Portfolio service is temporarily unavailable.',
     });
   }
 
@@ -72,24 +119,103 @@ publicRouter.get('/portfolio', async (_req, res) => {
       siteCfgRes,
       workProjRes,
     ] = await Promise.all([
-      supabase.from('personal_profiles').select('*').eq('is_published', true).order('updated_at', { ascending: false }).limit(1).maybeSingle(),
-      supabase.from('professional_summaries').select('*').eq('is_published', true).order('sort_order', { ascending: true }).limit(1).maybeSingle(),
-      supabase.from('work_experiences').select('*').eq('is_published', true).order('sort_order', { ascending: true }).order('start_date', { ascending: false }),
-      supabase.from('experience_responsibilities').select('*').order('sort_order', { ascending: true }),
-      supabase.from('experience_skills').select('*').order('sort_order', { ascending: true }),
-      supabase.from('education_records').select('*').eq('is_published', true).order('sort_order', { ascending: true }),
-      supabase.from('certifications').select('*').eq('is_published', true).order('sort_order', { ascending: true }),
-      supabase.from('skill_categories').select('*').eq('is_published', true).order('sort_order', { ascending: true }),
-      supabase.from('skills').select('*').eq('is_published', true).order('sort_order', { ascending: true }),
-      supabase.from('achievements').select('*').eq('is_published', true).order('sort_order', { ascending: true }),
-      supabase.from('projects').select('*').eq('is_published', true).order('sort_order', { ascending: true }),
-      supabase.from('project_technologies').select('*').order('sort_order', { ascending: true }),
-      supabase.from('project_links').select('*').order('sort_order', { ascending: true }),
-      supabase.from('contact_info').select('*').eq('is_published', true).order('updated_at', { ascending: false }).limit(1).maybeSingle(),
-      supabase.from('social_links').select('*').eq('is_published', true).order('sort_order', { ascending: true }),
-      supabase.from('resume_configs').select('*').eq('is_active', true).order('updated_at', { ascending: false }).limit(1).maybeSingle(),
-      supabase.from('website_configs').select('*').order('updated_at', { ascending: false }).limit(1).maybeSingle(),
-      supabase.from('work_experience_projects').select('*').eq('is_published', true).order('sort_order', { ascending: true }).order('created_at', { ascending: false }),
+      supabase
+        .from('personal_profiles')
+        .select('full_name, headline, location, projects_completed_count, availability_status')
+        .eq('is_published', true)
+        .order('updated_at', { ascending: false })
+        .limit(1)
+        .maybeSingle(),
+      supabase
+        .from('professional_summaries')
+        .select('summary_text')
+        .eq('is_published', true)
+        .order('sort_order', { ascending: true })
+        .limit(1)
+        .maybeSingle(),
+      supabase
+        .from('work_experiences')
+        .select('id, company, role, start_date, end_date')
+        .eq('is_published', true)
+        .order('sort_order', { ascending: true })
+        .order('start_date', { ascending: false }),
+      supabase
+        .from('experience_responsibilities')
+        .select('experience_id, description')
+        .order('sort_order', { ascending: true }),
+      supabase
+        .from('experience_skills')
+        .select('experience_id, skill_name')
+        .order('sort_order', { ascending: true }),
+      supabase
+        .from('education_records')
+        .select('id, level, institute, year_of_passing, marks')
+        .eq('is_published', true)
+        .order('sort_order', { ascending: true }),
+      supabase
+        .from('certifications')
+        .select('id, name, issuer, valid_from, valid_to, credential_url')
+        .eq('is_published', true)
+        .order('sort_order', { ascending: true }),
+      supabase
+        .from('skill_categories')
+        .select('id, name')
+        .eq('is_published', true)
+        .order('sort_order', { ascending: true }),
+      supabase
+        .from('skills')
+        .select('category_id, name')
+        .eq('is_published', true)
+        .order('sort_order', { ascending: true }),
+      supabase
+        .from('achievements')
+        .select('id, title, completions, description, image_url, proof_url')
+        .eq('is_published', true)
+        .order('sort_order', { ascending: true }),
+      supabase
+        .from('projects')
+        .select('id, title, description, image_url, status_label')
+        .eq('is_published', true)
+        .order('sort_order', { ascending: true }),
+      supabase
+        .from('project_technologies')
+        .select('project_id, name')
+        .order('sort_order', { ascending: true }),
+      supabase
+        .from('project_links')
+        .select('project_id, label, url')
+        .order('sort_order', { ascending: true }),
+      supabase
+        .from('contact_info')
+        .select('email, phone, location, whatsapp_url, instagram_url')
+        .eq('is_published', true)
+        .order('updated_at', { ascending: false })
+        .limit(1)
+        .maybeSingle(),
+      supabase
+        .from('social_links')
+        .select('id, platform, label, url')
+        .eq('is_published', true)
+        .order('sort_order', { ascending: true }),
+      supabase
+        .from('resume_configs')
+        .select('filename_prefix, include_sections, header_note, ats_footer')
+        .eq('is_active', true)
+        .order('updated_at', { ascending: false })
+        .limit(1)
+        .maybeSingle(),
+      supabase
+        .from('website_configs')
+        .select('site_title, site_description, brand_prompt_text, hero_status_label, contact_subtitle, footer_text, default_theme')
+        .order('updated_at', { ascending: false })
+        .limit(1)
+        .maybeSingle(),
+      supabase
+        .from('work_experience_projects')
+        .select('id, experience_id, name, version, status, overview_items, description_points')
+        .eq('is_published', true)
+        .order('sort_order', { ascending: true })
+        .order('created_at', { ascending: false }),
     ]);
 
     const errors = [
@@ -113,9 +239,10 @@ publicRouter.get('/portfolio', async (_req, res) => {
     ].filter(Boolean);
 
     if (errors.length > 0) {
+      console.error(`[${requestId}] GET /api/portfolio query error:`, errors[0]!.message);
       return res.status(500).json({
         configured: true,
-        error: `Database query error: ${errors[0]!.message}. Have you executed the Supabase SQL migrations?`,
+        error: 'Unable to load portfolio data right now.',
       });
     }
 
@@ -269,11 +396,11 @@ publicRouter.get('/portfolio', async (_req, res) => {
         label: s.label,
         url: s.url,
       })),
-      resumeConfig: resumeCfgRes.data || null,
-      websiteConfig: siteCfgRes.data || null,
+      resumeConfig: toPublicResumeConfig(resumeCfgRes.data as Record<string, unknown> | null),
+      websiteConfig: toPublicWebsiteConfig(siteCfgRes.data as Record<string, unknown> | null),
     });
   } catch (err) {
-    console.error('GET /api/portfolio error:', err);
+    console.error(`[${requestId}] GET /api/portfolio error:`, err instanceof Error ? err.message : 'Unexpected error');
     return res.status(500).json({ configured: true, error: 'Failed to load portfolio from database.' });
   }
 });

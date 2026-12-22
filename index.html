@@ -131,9 +131,9 @@ details[open]{background:rgba(50,108,229,.08)}details>summary:hover{color:var(--
 .mon-card.on .mon-col:nth-child(1){transition-delay:.08s}
 .mon-card.on .mon-col:nth-child(2){transition-delay:.16s}
 .mon-card.on .mon-col:nth-child(3){transition-delay:.24s}
-.mon-badge{width:36px;height:36px;display:grid;place-items:center;margin-bottom:10px;color:var(--k8s);transition:transform .28s cubic-bezier(.16,1,.3,1),filter .28s}
-.mon-badge svg{width:32px;height:32px;display:block}
-.mon-col:hover .mon-badge{transform:translateY(-3px) scale(1.08);filter:drop-shadow(0 4px 10px color-mix(in srgb,var(--k8s) 30%,transparent))}
+.mon-badge{width:38px;height:38px;border-radius:11px;display:grid;place-items:center;margin-bottom:12px;color:var(--dock);background:linear-gradient(145deg,color-mix(in srgb,var(--k8s) 15%,transparent),color-mix(in srgb,var(--ok) 12%,transparent));border:1px solid color-mix(in srgb,var(--dock) 24%,transparent);transition:transform .28s cubic-bezier(.16,1,.3,1),border-color .28s}
+.mon-badge svg{width:20px;height:20px;display:block}
+.mon-col:hover .mon-badge{transform:translateY(-3px) scale(1.06);border-color:var(--dock)}
 .mon-col:hover .mon-hand{transform:rotate(360deg)}
 .mon-hand{transform-box:view-box;transform-origin:12px 12px;transition:transform .7s cubic-bezier(.16,1,.3,1)}
 .mon-val{display:inline-flex;align-items:baseline;justify-content:center;gap:2px;font:700 clamp(21px,2vw,26px)/1.1 'JetBrains Mono',monospace;font-variant-numeric:tabular-nums;white-space:nowrap;letter-spacing:-.02em}
@@ -155,10 +155,10 @@ details[open]{background:rgba(50,108,229,.08)}details>summary:hover{color:var(--
 @media(max-width:440px){
  .mon-body{padding:10px 16px 12px!important}
  .mon-grid{grid-template-columns:1fr}
- .mon-col{display:grid;grid-template-columns:32px 1fr auto;grid-template-areas:"ico lbl val" "bar bar bar";align-items:center;text-align:left;column-gap:10px;row-gap:8px;padding:12px 0;border-radius:0}
+ .mon-col{display:grid;grid-template-columns:36px 1fr auto;grid-template-areas:"ico lbl val" "bar bar bar";align-items:center;text-align:left;column-gap:10px;row-gap:8px;padding:12px 0;border-radius:0}
  .mon-col:not(:last-child)::after{left:0;right:0;top:auto;bottom:0;border-right:0;border-bottom:1px dashed var(--line)}
- .mon-badge{grid-area:ico;margin:0;width:30px;height:30px}
- .mon-badge svg{width:26px;height:26px}
+ .mon-badge{grid-area:ico;margin:0;width:34px;height:34px;border-radius:10px}
+ .mon-badge svg{width:18px;height:18px}
  .mon-lbl{grid-area:lbl;margin:0;font-size:13px;white-space:normal}
  .mon-val{grid-area:val;font-size:20px;justify-content:flex-end}
  .mon-bar{grid-area:bar}

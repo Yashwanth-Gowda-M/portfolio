@@ -4,7 +4,7 @@ import { config } from '../config.js';
 import { getSupabaseAdmin, isSupabaseConfigured } from '../supabase.js';
 import {
   ADMIN_COOKIE_NAME,
-  checkRateLimit,
+  checkDistributedRateLimit,
   clearAuthCookie,
   extractAdminToken,
   generateOtpCode,
@@ -84,8 +84,8 @@ async function handleUnauthorizedAttempt(params: {
   const timestamp = new Date().toISOString();
 
   // Notification abuse protection: cap alert emails per IP / pair while NEVER dropping security_events
-  const ipAlertLimit = checkRateLimit(`sec-alert-ip:${params.ipAddress}`, 8, 15 * 60 * 1000);
-  const pairAlertLimit = checkRateLimit(
+  const ipAlertLimit = await checkDistributedRateLimit(`sec-alert-ip:${params.ipAddress}`, 8, 15 * 60 * 1000);
+  const pairAlertLimit = await checkDistributedRateLimit(
     `sec-alert-pair:${params.ipAddress}:${params.attemptedEmail}`,
     3,
     10 * 60 * 1000
@@ -191,9 +191,14 @@ async function issueAdminSession(params: {
 }
 
 async function loadPendingMfaChallenge(challengeToken: string, ipAddress: string) {
-  const ipRate = checkRateLimit(`admin-mfa-ip:${ipAddress}`, 15, 15 * 60 * 1000);
+  const ipRate = await checkDistributedRateLimit(`admin-mfa-ip:${ipAddress}`, 15, 15 * 60 * 1000);
   if (!ipRate.allowed) {
-    return { ok: false as const, errorStatus: 429 as const, error: 'Too many MFA verification attempts. Try again later.' };
+    return {
+      ok: false as const,
+      errorStatus: 429 as const,
+      retryAfterSec: ipRate.retryAfterSec,
+      error: 'Too many MFA verification attempts. Try again later.',
+    };
   }
 
   const supabase = getSupabaseAdmin();
@@ -239,14 +244,13 @@ async function loadPendingMfaChallenge(challengeToken: string, ipAddress: string
 adminAuthRouter.post('/request-otp', async (req, res) => {
   if (!isSupabaseConfigured() || !config.adminEmail) {
     return res.status(503).json({
-      error:
-        'Administrator authentication is not configured. Ensure SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, and ADMIN_EMAIL are set.',
+      error: 'Administrator authentication service is temporarily unavailable.',
     });
   }
 
   if (!config.resendApiKey || !config.otpFromEmail) {
     return res.status(503).json({
-      error: 'Resend email delivery is not configured. Ensure RESEND_API_KEY and OTP_FROM_EMAIL are set.',
+      error: 'Verification email delivery is temporarily unavailable.',
     });
   }
 
@@ -267,8 +271,9 @@ adminAuthRouter.post('/request-otp', async (req, res) => {
       path: req.originalUrl,
     });
 
-    const ipRate = checkRateLimit(`admin-unauth-ip:${meta.ipAddress}`, 20, 15 * 60 * 1000);
+    const ipRate = await checkDistributedRateLimit(`admin-unauth-ip:${meta.ipAddress}`, 20, 15 * 60 * 1000);
     if (!ipRate.allowed) {
+      res.setHeader('Retry-After', String(ipRate.retryAfterSec));
       return res.status(429).json({
         error: `Too many failed attempts from this IP. Retry in ${ipRate.retryAfterSec}s.`,
       });
@@ -280,15 +285,17 @@ adminAuthRouter.post('/request-otp', async (req, res) => {
   }
 
   // Authorized admin email rate-limiting & DB-backed resend cooldown
-  const ipRate = checkRateLimit(`admin-otp-ip:${meta.ipAddress}`, 10, 15 * 60 * 1000);
+  const ipRate = await checkDistributedRateLimit(`admin-otp-ip:${meta.ipAddress}`, 10, 15 * 60 * 1000);
   if (!ipRate.allowed) {
+    res.setHeader('Retry-After', String(ipRate.retryAfterSec));
     return res.status(429).json({
       error: `Too many requests from this IP. Retry in ${ipRate.retryAfterSec}s.`,
     });
   }
 
-  const emailRate = checkRateLimit(`admin-otp-email:${email}`, 5, 15 * 60 * 1000);
+  const emailRate = await checkDistributedRateLimit(`admin-otp-email:${email}`, 5, 15 * 60 * 1000);
   if (!emailRate.allowed) {
+    res.setHeader('Retry-After', String(emailRate.retryAfterSec));
     return res.status(429).json({
       error: `Too many OTP requests for this email. Retry in ${emailRate.retryAfterSec}s.`,
     });
@@ -315,6 +322,7 @@ adminAuthRouter.post('/request-otp', async (req, res) => {
 
   if (latestOtp && new Date(latestOtp.resend_available_at).getTime() > Date.now()) {
     const waitSec = Math.ceil((new Date(latestOtp.resend_available_at).getTime() - Date.now()) / 1000);
+    res.setHeader('Retry-After', String(waitSec));
     return res.status(429).json({
       error: `Please wait ${waitSec}s before requesting another OTP.`,
       retryAfterSeconds: waitSec,
@@ -377,8 +385,9 @@ adminAuthRouter.post('/request-otp', async (req, res) => {
       details: { message: mailRes.error || 'Resend delivery failed', from: config.otpFromEmail },
     });
 
+    console.error(`[${String(res.locals.requestId || 'unknown')}] Admin OTP delivery failed:`, mailRes.error || 'Delivery failed');
     return res.status(503).json({
-      error: `Unable to send Admin OTP via Resend (${config.otpFromEmail}): ${mailRes.error || 'Delivery failed'}`,
+      error: 'Unable to send verification code right now. Please try again shortly.',
     });
   }
 
@@ -425,8 +434,11 @@ adminAuthRouter.post('/verify-otp', async (req, res) => {
     return res.status(403).json({ error: 'You are not allowed to access the administrator portal.' });
   }
 
-  const ipRate = checkRateLimit(`admin-verify-ip:${meta.ipAddress}`, 15, 15 * 60 * 1000);
-  if (!ipRate.allowed) {
+  const ipRate = await checkDistributedRateLimit(`admin-verify-ip:${meta.ipAddress}`, 15, 15 * 60 * 1000);
+  const emailVerifyRate = await checkDistributedRateLimit(`admin-verify-email:${email}`, 15, 15 * 60 * 1000);
+  if (!ipRate.allowed || !emailVerifyRate.allowed) {
+    const retrySec = Math.max(ipRate.retryAfterSec, emailVerifyRate.retryAfterSec, 1);
+    res.setHeader('Retry-After', String(retrySec));
     await recordSecurityEvent({
       eventType: 'ADMIN_OTP_RATE_LIMITED',
       severity: 'HIGH',
@@ -560,6 +572,9 @@ adminAuthRouter.post('/mfa/verify', async (req, res) => {
   const meta = getClientMeta(req);
   const loaded = await loadPendingMfaChallenge(parsed.data.challengeToken, meta.ipAddress);
   if (!loaded.ok) {
+    if ('retryAfterSec' in loaded && loaded.retryAfterSec) {
+      res.setHeader('Retry-After', String(loaded.retryAfterSec));
+    }
     return res.status(loaded.errorStatus).json({ error: loaded.error });
   }
 
@@ -631,6 +646,9 @@ adminAuthRouter.post('/mfa/backup-verify', async (req, res) => {
   const meta = getClientMeta(req);
   const loaded = await loadPendingMfaChallenge(parsed.data.challengeToken, meta.ipAddress);
   if (!loaded.ok) {
+    if ('retryAfterSec' in loaded && loaded.retryAfterSec) {
+      res.setHeader('Retry-After', String(loaded.retryAfterSec));
+    }
     return res.status(loaded.errorStatus).json({ error: loaded.error });
   }
 

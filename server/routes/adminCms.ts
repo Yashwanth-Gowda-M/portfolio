@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { config } from '../config.js';
 import { getSupabaseAdmin } from '../supabase.js';
 import { recordSecurityEvent, requireAdminAuth, sanitizeExternalUrl } from '../security.js';
+import { validateUploadedImage } from '../imageValidation.js';
 
 function inferProjectLinkKind(label: string, url: string, kind?: string): 'github' | 'website' | 'other' {
   if (kind === 'github' || kind === 'website' || kind === 'other') return kind;
@@ -689,31 +690,24 @@ adminCmsRouter.post('/upload-image', async (req, res) => {
   const parsed = uploadSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Invalid image upload payload.' });
 
-  const cleanBase64 = parsed.data.base64Data.replace(/^data:image\/\w+;base64,/, '');
-  const buffer = Buffer.from(cleanBase64, 'base64');
-  if (buffer.byteLength > 5 * 1024 * 1024) {
-    return res.status(400).json({ error: 'Image size must be 5 MB or less.' });
+  const validation = validateUploadedImage(parsed.data.base64Data, parsed.data.mimeType);
+  if (!validation.ok || !validation.buffer || !validation.mimeType || !validation.ext) {
+    return res.status(400).json({ error: validation.error || 'Invalid image file.' });
   }
 
-  const extMap: Record<string, string> = {
-    'image/png': 'png',
-    'image/jpeg': 'jpg',
-    'image/webp': 'webp',
-    'image/gif': 'gif',
-  };
-  const ext = extMap[parsed.data.mimeType];
-  const objectPath = `${parsed.data.folder}/${Date.now()}-${crypto.randomBytes(6).toString('hex')}.${ext}`;
+  const objectPath = `${parsed.data.folder}/${Date.now()}-${crypto.randomBytes(6).toString('hex')}.${validation.ext}`;
 
   const supabase = getSupabaseAdmin();
   const { error } = await supabase.storage
     .from(config.storageBucket)
-    .upload(objectPath, buffer, {
-      contentType: parsed.data.mimeType,
+    .upload(objectPath, validation.buffer, {
+      contentType: validation.mimeType,
       upsert: false,
     });
 
   if (error) {
-    return res.status(500).json({ error: `Storage upload failed: ${error.message}` });
+    console.error(`[${String(res.locals.requestId || 'unknown')}] Storage upload failed:`, error.message);
+    return res.status(500).json({ error: 'Image upload failed. Please try again.' });
   }
 
   const { data: publicUrlData } = supabase.storage

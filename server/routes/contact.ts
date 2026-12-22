@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { validateContactEmail } from '../../src/shared/emailValidation.js';
 import { config } from '../config.js';
 import { EmailTemplates, sendResendEmail } from '../email.js';
-import { checkRateLimit, getClientMeta } from '../security.js';
+import { checkDistributedRateLimit, getClientMeta } from '../security.js';
 import { getSupabaseAdmin, isSupabaseConfigured } from '../supabase.js';
 
 export const contactRouter = Router();
@@ -100,8 +100,9 @@ contactRouter.post(
 
     const meta = getClientMeta(req);
     const ip = meta.ipAddress || 'unknown';
-    const rate = checkRateLimit(`contact:${ip}`, 3, 10 * 60 * 1000);
+    const rate = await checkDistributedRateLimit(`contact:${ip}`, 3, 10 * 60 * 1000);
     if (!rate.allowed) {
+      res.setHeader('Retry-After', String(rate.retryAfterSec));
       return res.status(429).json({
         error: 'Too many messages. Please try again later.',
       });
@@ -143,6 +144,7 @@ contactRouter.post(
         }
 
         if ((count ?? 0) >= 3) {
+          res.setHeader('Retry-After', '600');
           return res.status(429).json({
             error: 'Too many messages. Please try again later.',
           });

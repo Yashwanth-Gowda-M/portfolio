@@ -12,13 +12,28 @@ async function bootstrap() {
 
   const rootDir = import.meta.dirname;
   const distPublicDir = path.join(rootDir, 'dist', 'public');
-  const isProd = config.nodeEnv === 'production';
+  const isProd = config.nodeEnv === 'production' || Boolean(process.env.VERCEL);
 
   if (!isProd) {
+    const allowedHosts = [
+      'localhost',
+      '127.0.0.1',
+      '.run.app',
+      '.aistudio.google.com',
+      '.googleusercontent.com',
+      ...(process.env.ALLOWED_DEV_HOSTS || '')
+        .split(',')
+        .map((h) => h.trim())
+        .filter((h) => Boolean(h) && /^[a-z0-9.-]+$/i.test(h)),
+    ];
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       root: rootDir,
-      server: { middlewareMode: true, hmr: false },
+      server: {
+        middlewareMode: true,
+        hmr: false,
+        allowedHosts: Array.from(new Set(allowedHosts)),
+      },
       appType: 'custom',
     });
 
@@ -69,12 +84,14 @@ async function bootstrap() {
     });
   }
 
-  server.listen(config.port, '0.0.0.0', () => {
-    console.log(`Server listening on http://0.0.0.0:${config.port} (${config.nodeEnv})`);
+  const bindHost = process.env.DEV_SERVER_HOST || '0.0.0.0';
+  server.listen(config.port, bindHost, () => {
+    console.log(`Server listening on http://${bindHost}:${config.port} (${isProd ? 'production' : config.nodeEnv})`);
   });
 }
 
 bootstrap().catch((err) => {
-  console.error('Fatal startup error:', err);
+  const message = err instanceof Error ? err.message : 'Unknown startup failure';
+  console.error('Fatal startup error:', message);
   process.exit(1);
 });

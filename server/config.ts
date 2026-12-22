@@ -32,6 +32,7 @@ export const config = {
   otpFromEmail: (process.env.OTP_FROM_EMAIL || '').trim(),
   securityFromEmail: (process.env.SECURITY_FROM_EMAIL || '').trim(),
   mfaEncryptionKey: (process.env.MFA_ENCRYPTION_KEY || '').trim(),
+  mfaEncryptionKeyPrevious: (process.env.MFA_ENCRYPTION_KEY_PREVIOUS || '').trim(),
 
   // Derived & Operational Constants
   sessionSecret: deriveSessionSecret(supabaseServiceRoleKey),
