@@ -1249,157 +1249,845 @@ function bindMotionAndLabels(introText: string, totalYrs: number, projectsCount:
   });
 }
 
-// ===== Dynamic ATS Resume PDF Generator (from Supabase data) =====
+// ===== Modern Executive ATS-Friendly Resume PDF Generator (from Supabase data) =====
 function buildPDF(D: PortfolioPayload) {
-  const LM = 50;
-  const Wd = 495;
-  const TM = 800;
-  const pages: string[][] = [[]];
-  let y = TM;
-  const A = (s: string) =>
-    String(s)
-      .replace(/[–—]/g, '-')
+  // A4 dimensions in points
+  const PW = 595.28;
+  const PH = 841.89;
+  const LM = 42;
+  const RM = 42;
+  const Wd = PW - LM - RM; // 511.28pt
+  const TOP_P1 = 804;
+  const TOP_NEXT = 788;
+  const BOT = 52;
+
+  // Palette (0..1 RGB) — refined executive navy, steel blue & slate (prints crisply in B&W too)
+  const COL = {
+    navy: '0.086 0.227 0.420', // #163A6B primary executive navy
+    accent: '0.114 0.388 0.722', // #1D63B8 crisp steel-blue accent
+    navySoft: '0.169 0.357 0.580', // #2B5B94 secondary accent
+    ink: '0.059 0.090 0.165', // #0F172A deep slate ink
+    body: '0.141 0.188 0.255', // #243041 readable charcoal body
+    muted: '0.322 0.376 0.443', // #526071 metadata / subtitles
+    subtle: '0.482 0.529 0.580', // #7B8794 footer / separators
+    ok: '0.043 0.478 0.325', // #0B7A53 running / active text
+    okBg: '0.902 0.965 0.941', // #E6F6F0 running pill bg
+    okLine: '0.710 0.886 0.824', // #B5E2D2 running pill border
+    pillBg: '0.933 0.957 0.984', // #EEF4FB neutral/date pill bg
+    pillLine: '0.824 0.878 0.937', // #D2E0EF neutral/date pill border
+    zebra: '0.973 0.980 0.988', // #F8FAFC subtle alternating row
+    headerBg: '0.957 0.969 0.984', // #F4F7FB masthead tint
+    rule: '0.796 0.835 0.882', // #CBD5E1 section divider
+    hair: '0.886 0.910 0.941', // #E2E8F0 subtle row separator
+    tint: '0.945 0.961 0.980', // #F1F5FA project card header bg
+    tintLine: '0.835 0.878 0.925', // #D5E0EC project card border
+  };
+
+  // Standard Adobe AFM character widths (1/1000 em) for ASCII 32..126
+  const HW_REG: Record<number, number> = {
+    32:278,33:278,34:355,35:556,36:556,37:889,38:667,39:191,40:333,41:333,42:389,43:584,44:278,45:333,46:278,47:278,
+    48:556,49:556,50:556,51:556,52:556,53:556,54:556,55:556,56:556,57:556,58:278,59:278,60:584,61:584,62:584,63:556,
+    64:1015,65:667,66:667,67:722,68:722,69:667,70:611,71:778,72:722,73:278,74:500,75:667,76:556,77:833,78:722,79:778,
+    80:667,81:778,82:722,83:667,84:611,85:722,86:667,87:944,88:667,89:667,90:611,91:278,92:278,93:278,94:469,95:556,
+    96:333,97:556,98:556,99:500,100:556,101:556,102:278,103:556,104:556,105:222,106:222,107:500,108:222,109:833,
+    110:556,111:556,112:556,113:556,114:333,115:500,116:278,117:556,118:500,119:722,120:500,121:500,122:500,123:334,
+    124:260,125:334,126:584,
+  };
+  const HW_BOLD: Record<number, number> = {
+    32:278,33:333,34:474,35:556,36:556,37:889,38:722,39:238,40:333,41:333,42:389,43:584,44:278,45:333,46:278,47:278,
+    48:556,49:556,50:556,51:556,52:556,53:556,54:556,55:556,56:556,57:556,58:333,59:333,60:584,61:584,62:584,63:611,
+    64:975,65:722,66:722,67:722,68:722,69:667,70:611,71:778,72:722,73:278,74:556,75:722,76:611,77:833,78:722,79:778,
+    80:667,81:778,82:722,83:667,84:611,85:722,86:667,87:944,88:667,89:667,90:611,91:333,92:278,93:333,94:584,95:556,
+    96:333,97:556,98:611,99:556,100:611,101:556,102:333,103:611,104:611,105:278,106:278,107:556,108:278,109:889,
+    110:611,111:611,112:611,113:611,114:389,115:556,116:333,117:611,118:556,119:778,120:556,121:556,122:500,123:389,
+    124:280,125:389,126:584,
+  };
+
+  // Font indices: 1=Helvetica, 2=Helvetica-Bold, 3=Helvetica-Oblique, 4=Helvetica-BoldOblique
+  type FontId = 1 | 2 | 3 | 4;
+  type PdfLink = { rect: [number, number, number, number]; uri: string };
+  type PdfPage = { ops: string[]; links: PdfLink[] };
+
+  const normalize = (s: unknown): string =>
+    String(s ?? '')
+      .replace(/[\u00A0\u2000-\u200B\u202F\u205F\u3000]/g, ' ')
+      .replace(/[\r\n\t]+/g, ' ')
+      .replace(/\s{2,}/g, ' ')
+      .replace(/[—]/g, ' - ')
+      .replace(/[–]/g, '\u0002') // marker -> WinAnsi en-dash \226
+      .replace(/[•]/g, '\u0001') // marker -> WinAnsi bullet \225
+      .replace(/[·]/g, '\u0003') // marker -> WinAnsi middle dot \267
       .replace(/[×]/g, 'x')
       .replace(/[‘’]/g, "'")
       .replace(/[“”]/g, '"')
-      .replace(/[^\x20-\x7E]/g, '')
-      .replace(/[\\()]/g, '\\$&');
-  const put = (x: number, t: string, f: number, sz: number) =>
-    pages[pages.length - 1].push(`BT /F${f ? 2 : 1} ${sz} Tf ${x} ${y} Td (${t}) Tj ET`);
-  const ln = (t: string, f = 0, sz = 10, ind = 0, bul = 0, gap = 0) => {
-    const max = Math.floor((Wd - ind) / (sz * (f ? 0.56 : 0.52)));
-    const rows: string[] = [];
-    let cur = '';
-    A(t)
-      .split(' ')
-      .forEach((w) => {
-        if ((cur + ' ' + w).trim().length > max && cur) {
-          rows.push(cur);
-          cur = w;
-        } else cur = (cur + ' ' + w).trim();
-      });
-    rows.push(cur);
-    rows.forEach((r, i) => {
-      if (y < 56) {
-        pages.push([]);
-        y = TM;
-      }
-      if (bul && !i) put(LM + ind - 10, '-', 0, sz);
-      put(LM + ind, r, f, sz);
-      y -= sz * 1.4;
-    });
-    y -= gap;
-  };
-  const hd = (t: string) => {
-    y -= 8;
-    ln(t, 1, 11);
-    pages[pages.length - 1].push(`0.6 w ${LM} ${y + 11} m ${LM + Wd} ${y + 11} l S`);
-    y -= 2;
+      .replace(/[→⇒]/g, '->')
+      .replace(/[≥]/g, '>=')
+      .replace(/[≤]/g, '<=')
+      .replace(/[…]/g, '...')
+      .replace(/[^\x01-\x03\x20-\x7E]/g, '')
+      .trim();
+
+  const escPdf = (norm: string): string =>
+    norm
+      .replace(/[\\()]/g, '\\$&')
+      .replace(/\u0001/g, '\\225')
+      .replace(/\u0002/g, '\\226')
+      .replace(/\u0003/g, '\\267');
+
+  const escUri = (uri: string): string => uri.replace(/[^\x20-\x7E]/g, '').replace(/[\\()]/g, '\\$&');
+
+  const strWidth = (norm: string, sz: number, f: FontId = 1, charSpace = 0): number => {
+    const tbl = f === 2 || f === 4 ? HW_BOLD : HW_REG;
+    let w = 0;
+    for (let i = 0; i < norm.length; i++) {
+      const code = norm.charCodeAt(i);
+      if (code === 1) w += 350; // bullet
+      else if (code === 2) w += 556; // en-dash
+      else if (code === 3) w += f === 2 || f === 4 ? 333 : 278; // middle dot
+      else w += tbl[code] ?? 556;
+    }
+    const cs = charSpace && norm.length > 1 ? charSpace * (norm.length - 1) : 0;
+    return (w / 1000) * sz + cs;
   };
 
+  const wrap = (raw: unknown, maxW: number, sz: number, f: FontId = 1, charSpace = 0): string[] => {
+    const text = normalize(raw);
+    if (!text) return [];
+    const words = text.split(' ');
+    const lines: string[] = [];
+    let cur = '';
+    for (const w of words) {
+      if (!w) continue;
+      const cand = cur ? `${cur} ${w}` : w;
+      if (strWidth(cand, sz, f, charSpace) <= maxW) {
+        cur = cand;
+      } else {
+        if (cur) lines.push(cur);
+        // Break overly long single token (e.g., long URL/identifier) cleanly
+        if (strWidth(w, sz, f, charSpace) > maxW) {
+          let chunk = '';
+          for (const ch of w) {
+            if (chunk && strWidth(chunk + ch, sz, f, charSpace) > maxW) {
+              lines.push(chunk);
+              chunk = ch;
+            } else {
+              chunk += ch;
+            }
+          }
+          cur = chunk;
+        } else {
+          cur = w;
+        }
+      }
+    }
+    if (cur) lines.push(cur);
+    return lines;
+  };
+
+  const cleanUrlLabel = (raw: string): string =>
+    raw
+      .trim()
+      .replace(/^https?:\/\//i, '')
+      .replace(/^www\./i, '')
+      .replace(/\/+$/, '');
+
+  const pages: PdfPage[] = [{ ops: [], links: [] }];
+  const curPage = () => pages[pages.length - 1];
+  let y = TOP_P1;
+
+  const r2 = (n: number) => n.toFixed(2);
+  const drawRect = (x: number, ry: number, w: number, h: number, fillRgb: string, strokeRgb?: string, lw = 0.5) => {
+    const ops = curPage().ops;
+    ops.push(`q ${fillRgb} rg ${r2(x)} ${r2(ry)} ${r2(w)} ${r2(h)} re f Q`);
+    if (strokeRgb) {
+      ops.push(`q ${strokeRgb} RG ${lw} w ${r2(x)} ${r2(ry)} ${r2(w)} ${r2(h)} re S Q`);
+    }
+  };
+  const drawLine = (x1: number, y1: number, x2: number, y2: number, rgb: string, lw = 0.5) => {
+    curPage().ops.push(`q ${rgb} RG ${lw} w ${r2(x1)} ${r2(y1)} m ${r2(x2)} ${r2(y2)} l S Q`);
+  };
+  const drawRoundRect = (
+    x: number,
+    ry: number,
+    w: number,
+    h: number,
+    rad: number,
+    fillRgb: string,
+    strokeRgb?: string,
+    lw = 0.5
+  ) => {
+    const r = Math.min(rad, w / 2, h / 2);
+    const k = r * 0.5523;
+    const x2 = x + w;
+    const y2 = ry + h;
+    const path = [
+      `${r2(x + r)} ${r2(ry)} m`,
+      `${r2(x2 - r)} ${r2(ry)} l`,
+      `${r2(x2 - r + k)} ${r2(ry)} ${r2(x2)} ${r2(ry + r - k)} ${r2(x2)} ${r2(ry + r)} c`,
+      `${r2(x2)} ${r2(y2 - r)} l`,
+      `${r2(x2)} ${r2(y2 - r + k)} ${r2(x2 - r + k)} ${r2(y2)} ${r2(x2 - r)} ${r2(y2)} c`,
+      `${r2(x + r)} ${r2(y2)} l`,
+      `${r2(x + r - k)} ${r2(y2)} ${r2(x)} ${r2(y2 - r + k)} ${r2(x)} ${r2(y2 - r)} c`,
+      `${r2(x)} ${r2(ry + r)} l`,
+      `${r2(x)} ${r2(ry + r - k)} ${r2(x + r - k)} ${r2(ry)} ${r2(x + r)} ${r2(ry)} c h`,
+    ].join(' ');
+    const ops = curPage().ops;
+    ops.push(`q ${fillRgb} rg ${path} f Q`);
+    if (strokeRgb) ops.push(`q ${strokeRgb} RG ${lw} w ${path} S Q`);
+  };
+  const drawText = (
+    x: number,
+    ty: number,
+    norm: string,
+    sz: number,
+    f: FontId = 1,
+    rgb = COL.body,
+    charSpace = 0
+  ) => {
+    if (!norm) return;
+    const csCmd = charSpace ? `${r2(charSpace)} Tc ` : '';
+    const resetCs = charSpace ? '0 Tc ' : '';
+    curPage().ops.push(`q ${rgb} rg BT /F${f} ${sz} Tf ${csCmd}${r2(x)} ${r2(ty)} Td (${escPdf(norm)}) Tj ${resetCs}ET Q`);
+  };
+  const addLink = (x: number, ty: number, w: number, sz: number, rawUri: string) => {
+    const href = safeHref(rawUri);
+    if (!href || w <= 0) return;
+    curPage().links.push({
+      rect: [Number(r2(x)), Number(r2(ty - 2)), Number(r2(x + w)), Number(r2(ty + sz * 0.95))],
+      uri: href,
+    });
+  };
+  const drawPill = (
+    x: number,
+    baselineY: number,
+    text: string,
+    opts: { sz?: number; f?: FontId; fg?: string; bg?: string; border?: string; padX?: number; padY?: number; uri?: string } = {}
+  ): number => {
+    const sz = opts.sz ?? 7.4;
+    const f = opts.f ?? 2;
+    const padX = opts.padX ?? 6;
+    const padY = opts.padY ?? 2.8;
+    const norm = normalize(text);
+    const tw = strWidth(norm, sz, f);
+    const w = tw + padX * 2;
+    const h = sz * 0.72 + padY * 2;
+    const ry = baselineY - padY + 0.3;
+    drawRoundRect(x, ry, w, h, h / 2, opts.bg ?? COL.pillBg, opts.border ?? COL.pillLine, 0.45);
+    drawText(x + padX, baselineY + 0.2, norm, sz, f, opts.fg ?? COL.navy);
+    if (opts.uri) addLink(x, baselineY, w, sz + padY, opts.uri);
+    return w;
+  };
+
+  const candName = normalize(D.profile?.name || 'Candidate');
+  const candTitle = normalize(D.profile?.title || '');
   const C_ = D.contact;
+
+  const newPage = () => {
+    pages.push({ ops: [], links: [] });
+    drawRect(0, PH - 4.5, PW, 4.5, COL.navy);
+    drawRect(0, PH - 4.5, 118, 4.5, COL.accent);
+    // Subtle continuation header
+    const hy = PH - 28;
+    drawText(LM, hy, candName, 9, 2, COL.navy);
+    const rightMeta = [candTitle, C_.email].filter(Boolean).join('  \u0003  ');
+    const normRight = normalize(rightMeta);
+    if (normRight) {
+      const rw = strWidth(normRight, 8, 1);
+      drawText(LM + Wd - rw, hy, normRight, 8, 1, COL.muted);
+    }
+    drawLine(LM, hy - 6, LM + Wd, hy - 6, COL.hair, 0.55);
+    y = TOP_NEXT;
+  };
+
+  const ensureSpace = (needed: number) => {
+    if (y - needed < BOT) newPage();
+  };
+
+  const drawParagraph = (
+    raw: string,
+    opts: {
+      x?: number;
+      maxW?: number;
+      sz?: number;
+      f?: FontId;
+      rgb?: string;
+      lead?: number;
+      gap?: number;
+      bullet?: boolean;
+      bulletColor?: string;
+      indent?: number;
+    } = {}
+  ) => {
+    const x = opts.x ?? LM;
+    const indent = opts.indent ?? 0;
+    const sz = opts.sz ?? 9;
+    const f = opts.f ?? 1;
+    const rgb = opts.rgb ?? COL.body;
+    const lead = opts.lead ?? sz * 1.4;
+    const maxW = (opts.maxW ?? Wd) - indent;
+    const lines = wrap(raw, maxW, sz, f);
+    if (!lines.length) return;
+    lines.forEach((line, i) => {
+      if (y - lead * 0.4 < BOT) newPage();
+      if (opts.bullet && i === 0) {
+        drawText(x, y, '\u0001', sz + 0.5, 2, opts.bulletColor ?? COL.accent);
+      }
+      drawText(x + indent, y, line, sz, f, rgb);
+      y -= lead;
+    });
+    if (opts.gap) y -= opts.gap;
+  };
+
+  const sectionHeader = (title: string, firstSpace = 11) => {
+    // Never orphan a section header at the bottom of a page
+    ensureSpace(firstSpace + 48);
+    if (y < TOP_P1 - 24) y -= firstSpace;
+    const norm = normalize(title.toUpperCase());
+    drawRoundRect(LM, y - 1.3, 3.2, 9.6, 1.4, COL.accent);
+    drawText(LM + 8, y, norm, 9.2, 2, COL.navy, 0.85);
+    const lineY = y - 5;
+    drawLine(LM, lineY, LM + 58, lineY, COL.accent, 1.35);
+    drawLine(LM + 58, lineY, LM + Wd, lineY, COL.rule, 0.6);
+    y = lineY - 12;
+  };
+
+  const renderLinkRow = (
+    items: Array<{ text: string; uri?: string; rgb?: string }>,
+    sz: number,
+    f: FontId,
+    lead: number,
+    sep = '  \u0003  '
+  ) => {
+    if (!items.length) return;
+    const sepW = strWidth(sep, sz, 1);
+    let x = LM;
+    items.forEach((item, idx) => {
+      const txt = normalize(item.text);
+      if (!txt) return;
+      const tw = strWidth(txt, sz, f);
+      if (x > LM && x + sepW + tw > LM + Wd) {
+        y -= lead;
+        x = LM;
+      }
+      if (x > LM) {
+        drawText(x, y, sep, sz, 1, COL.subtle);
+        x += sepW;
+      }
+      drawText(x, y, txt, sz, f, item.rgb ?? (item.uri ? COL.navySoft : COL.muted));
+      if (item.uri) addLink(x, y, tw, sz, item.uri);
+      x += tw;
+    });
+    y -= lead;
+  };
+
   const inc = D.resumeConfig?.include_sections || {};
   const show = (k: string) => inc[k] !== false;
 
-  ln(D.profile?.name || 'Candidate', 1, 20, 0, 0, 2);
-  ln(D.profile?.title || '', 0, 12);
-  ln([C_.email, C_.phone, C_.location || D.profile?.location].filter(Boolean).join(' | '));
-  if (D.socialLinks.length) {
-    ln(D.socialLinks.map((s) => s.url).join(' | '));
+  // ===== EXECUTIVE MASTHEAD HEADER (subtle tinted band drawn first so text sits cleanly on top) =====
+  const contactItems: Array<{ text: string; uri?: string; rgb?: string }> = [];
+  if (C_.email) contactItems.push({ text: C_.email, uri: `mailto:${C_.email}`, rgb: COL.body });
+  if (C_.phone) {
+    const telClean = C_.phone.replace(/[^+\d]/g, '');
+    contactItems.push({ text: C_.phone, uri: telClean ? `tel:${telClean}` : undefined, rgb: COL.body });
   }
-  if (D.resumeConfig?.header_note) {
-    ln(D.resumeConfig.header_note, 0, 9.5, 0, 0, 2);
-  }
+  const loc = C_.location || D.profile?.location;
+  if (loc) contactItems.push({ text: loc, rgb: COL.muted });
 
-  if (show('summary') && D.intro) {
-    hd('SUMMARY');
-    ln(D.intro);
+  const socialItems = D.socialLinks
+    .filter((s) => s.url)
+    .map((s) => {
+      const display = cleanUrlLabel(s.label || s.url);
+      return {
+        text: display.length > 44 && s.platform ? s.platform : display,
+        uri: s.url,
+        rgb: COL.accent,
+      };
+    });
+
+  // Compute executive right-aligned stat badges
+  const expYearsVal = D.experience.length ? yrs(D.experience) : 0;
+  const statBadges: Array<{ val: string; lbl: string }> = [];
+  if (expYearsVal > 0) statBadges.push({ val: `${expYearsVal}+ yrs`, lbl: 'Experience' });
+  if (D.profile?.projectsCompleted && D.profile.projectsCompleted > 0) {
+    statBadges.push({ val: `${D.profile.projectsCompleted}+`, lbl: 'Projects' });
   }
-  if (show('skills') && Object.keys(D.skills).length) {
-    hd('SKILLS');
-    Object.entries(D.skills).forEach(([g, s]) => ln(`${g}: ${s.join(', ')}`, 0, 10, 0, 0, 2));
-  }
-  if (show('experience') && D.experience.length) {
-    hd('WORK EXPERIENCE');
-    D.experience.forEach((e) => {
-      ln(`${e.role}, ${e.company}`, 1, 10.5);
-      ln(`${fmt(e.from)} - ${fmt(e.to)}`, 0, 10, 0, 0, 2);
-      e.roles.forEach((r) => ln(r, 0, 10, 14, 1));
-      if (e.skills.length) ln(`Technologies: ${e.skills.join(', ')}`, 0, 10, 0, 0, 6);
+  const statsTotalW = statBadges.length ? statBadges.length * 68 + (statBadges.length - 1) * 8 : 0;
+  const headerNameMaxW = Wd - (statsTotalW ? statsTotalW + 18 : 0);
+
+  const countLinkRows = (items: Array<{ text: string }>, sz: number, f: FontId, sep = '  \u0003  '): number => {
+    if (!items.length) return 0;
+    const sepW = strWidth(sep, sz, 1);
+    let x = LM;
+    let rows = 1;
+    items.forEach((item) => {
+      const txt = normalize(item.text);
+      if (!txt) return;
+      const tw = strWidth(txt, sz, f);
+      if (x > LM && x + sepW + tw > LM + Wd) {
+        rows++;
+        x = LM;
+      }
+      if (x > LM) x += sepW;
+      x += tw;
+    });
+    return rows;
+  };
+
+  const nameLines = wrap(candName, headerNameMaxW, 22, 2);
+  const titleLines = candTitle ? wrap(candTitle, headerNameMaxW, 10.6, 2) : [];
+  const contactRows = countLinkRows(contactItems, 8.6, 1);
+  const socialRows = countLinkRows(socialItems, 8.2, 1);
+  const noteLines = D.resumeConfig?.header_note ? wrap(D.resumeConfig.header_note, Wd, 8.1, 3) : [];
+  const headerEstH =
+    31 +
+    nameLines.length * 24 +
+    titleLines.length * 14.5 +
+    2 +
+    contactRows * 13 +
+    socialRows * 12.2 +
+    (noteLines.length ? (noteLines.length - 1) * 11 + 12 : 0) +
+    (noteLines.length ? 0 : 1);
+
+  // Tinted masthead backdrop + dual-tone top accent bar
+  const bandBottomY = PH - headerEstH;
+  drawRect(0, bandBottomY, PW, headerEstH, COL.headerBg);
+  drawRect(0, PH - 6.5, PW, 6.5, COL.navy);
+  drawRect(0, PH - 6.5, 168, 6.5, COL.accent);
+
+  y = PH - 31;
+  const nameStartY = y;
+  nameLines.forEach((ln) => {
+    drawText(LM, y, ln, 22, 2, COL.ink);
+    y -= 24;
+  });
+
+  if (titleLines.length) {
+    titleLines.forEach((ln) => {
+      drawText(LM, y, ln, 10.6, 2, COL.accent, 0.25);
+      y -= 14.5;
     });
   }
-  const resumeWorkProjects = D.workProjects || [];
-  if (show('projects') && (resumeWorkProjects.length || D.projects.length)) {
-    hd('PROJECTS');
-    if (resumeWorkProjects.length) {
-      resumeWorkProjects.forEach((wp) => {
-        const rolePart = wp.role ? `${wp.role}${wp.company ? `, ${wp.company}` : ''}` : '';
-        ln(rolePart ? `${wp.name} | ${rolePart}` : wp.name, 1, 10.5);
-        const overviewItems = Array.isArray(wp.overview) ? wp.overview.filter((item) => item?.key && item?.value) : [];
-        const hasVersionInOverview = overviewItems.some((item) => /version/i.test(item.key));
-        if (wp.version && !hasVersionInOverview) {
-          ln(`Versions: ${wp.version}`, 0, 9.5, 0, 0, 2);
-        }
-        if (overviewItems.length) {
-          const groups: Array<{ name: string; rows: Array<{ key: string; value: string }> }> = [];
-          const byGroup = new Map<string, Array<{ key: string; value: string }>>();
-          for (const item of overviewItems) {
-            const gName = (item.group || 'Overview').trim().replace(/:+$/, '') || 'Overview';
-            let bucket = byGroup.get(gName);
-            if (!bucket) {
-              bucket = [];
-              byGroup.set(gName, bucket);
-              groups.push({ name: gName, rows: bucket });
-            }
-            bucket.push({ key: item.key.trim().replace(/:+$/, ''), value: item.value.trim() });
-          }
-          groups.forEach((grp) => {
-            const summary = grp.rows.map((r) => `${r.key}: ${r.value}`).join(' | ');
-            ln(`${grp.name}: ${summary}`, 0, 9.5, 0, 0, 2);
-          });
-        }
-        wp.points.forEach((pt) => ln(pt, 0, 10, 14, 1));
-        y -= 4;
-      });
-    } else {
-      D.projects.forEach((p) => {
-        ln(p.title, 1, 10.5);
-        ln(p.desc);
-        if (p.tech.length) ln(`Technologies: ${p.tech.join(', ')}`, 0, 10, 0, 0, 6);
-      });
-    }
-  }
-  if (show('education') && D.education.length) {
-    hd('EDUCATION');
-    D.education.forEach((e) =>
-      ln(`${e.level}, ${e.institute}, ${e.yop}${e.marks && e.marks !== '-' ? ', ' + e.marks : ''}`, 0, 10, 0, 0, 2)
-    );
-  }
-  if (show('certifications') && D.certs.length) {
-    hd('CERTIFICATIONS');
-    D.certs.forEach((c) => ln(`${c.name}, ${c.issuer}, ${fmt(c.from)}${c.to ? ' to ' + fmt(c.to) : ''}`, 0, 10, 0, 0, 2));
-  }
-  if (show('achievements') && D.achievements.length) {
-    hd('ACHIEVEMENTS');
-    D.achievements.forEach((a) => ln(`${a.title}: ${a.desc}`, 0, 10, 14, 1, 2));
+
+  // Right-aligned executive stat cards aligned with name/title block
+  if (statBadges.length) {
+    let sx = LM + Wd - statsTotalW;
+    const cardH = 35;
+    const cardY = nameStartY - 20;
+    statBadges.forEach((st) => {
+      drawRoundRect(sx, cardY, 68, cardH, 4, '1 1 1', COL.tintLine, 0.55);
+      drawRoundRect(sx, cardY + cardH - 2.4, 68, 2.4, 1, COL.accent);
+      const vw = strWidth(st.val, 11, 2);
+      const lw = strWidth(st.lbl, 6.8, 1);
+      drawText(sx + (68 - vw) / 2, cardY + 18, st.val, 11, 2, COL.navy);
+      drawText(sx + (68 - lw) / 2, cardY + 7.5, st.lbl, 6.8, 1, COL.muted);
+      sx += 76;
+    });
   }
 
+  y -= 2;
+  renderLinkRow(contactItems, 8.6, 1, 13);
+  if (socialItems.length) {
+    renderLinkRow(socialItems, 8.2, 1, 12.2);
+  }
+  if (D.resumeConfig?.header_note) {
+    drawParagraph(D.resumeConfig.header_note, { sz: 8.1, f: 3, rgb: COL.muted, lead: 11, gap: 0 });
+  }
+
+  // Crisp bottom edge of masthead
+  drawLine(0, bandBottomY, PW, bandBottomY, COL.rule, 0.65);
+  drawLine(LM, bandBottomY, LM + 92, bandBottomY, COL.navy, 1.8);
+  y = bandBottomY - 18;
+
+  // ===== SUMMARY =====
+  if (show('summary') && D.intro) {
+    sectionHeader('Professional Summary', 8);
+    drawParagraph(D.intro, { sz: 8.95, f: 1, rgb: COL.body, lead: 13.3, gap: 3 });
+  }
+
+  // ===== TECHNICAL SKILLS =====
+  const skillEntries = Object.entries(D.skills || {}).filter(([, list]) => Array.isArray(list) && list.length);
+  if (show('skills') && skillEntries.length) {
+    sectionHeader('Technical Skills', 12);
+    const labelColW = 128;
+    const valX = LM + labelColW + 14;
+    const valW = Wd - labelColW - 22;
+    skillEntries.forEach(([group, items], idx) => {
+      const kLines = wrap(`${group}`, labelColW - 6, 8.4, 2);
+      const vLines = wrap(items.join(', '), valW, 8.4, 1);
+      const rowLines = Math.max(kLines.length, vLines.length);
+      const lead = 11.9;
+      const padV = 4.2;
+      const rowH = rowLines * lead + padV * 2 - 2.5;
+      ensureSpace(rowH + 3);
+      const boxY = y - rowH + 8.5;
+      if (idx % 2 === 0) {
+        drawRoundRect(LM, boxY, Wd, rowH, 2.5, COL.zebra);
+      }
+      const textTopY = boxY + rowH - padV - 6.6;
+      kLines.forEach((l, i) => drawText(LM + 6, textTopY - i * lead, l, 8.4, 2, COL.navy));
+      vLines.forEach((l, i) => drawText(valX, textTopY - i * lead, l, 8.4, 1, COL.body));
+      y = boxY - 8.5 - (idx < skillEntries.length - 1 ? 1.8 : 0);
+    });
+    y += 5;
+  }
+
+  // ===== WORK EXPERIENCE =====
+  if (show('experience') && D.experience.length) {
+    sectionHeader('Work Experience', 13);
+    D.experience.forEach((e, expIdx) => {
+      const dateStr = normalize(`${fmt(e.from)} \u0002 ${fmt(e.to)} \u0003 ${dur(e)}`);
+      const pillW = strWidth(dateStr, 7.6, 2) + 12;
+      const roleMaxW = Wd - pillW - 14;
+      const roleHeader = normalize(`${e.role}${e.company ? `  \u0003  ${e.company}` : ''}`);
+      const roleLines = wrap(roleHeader, Math.max(180, roleMaxW), 10, 2);
+      const firstBulletEst = e.roles[0] ? wrap(e.roles[0], Wd - 16, 8.8, 1).length * 12.6 : 0;
+      ensureSpace(roleLines.length * 13.5 + firstBulletEst + 14);
+
+      if (roleLines.length === 1 && e.company) {
+        const rolePart = normalize(e.role);
+        const sepPart = '  \u0003  ';
+        const compPart = normalize(e.company);
+        drawText(LM, y, rolePart, 10, 2, COL.ink);
+        const rw = strWidth(rolePart, 10, 2);
+        drawText(LM + rw, y, sepPart, 9.8, 1, COL.subtle);
+        const sw = strWidth(sepPart, 9.8, 1);
+        drawText(LM + rw + sw, y, compPart, 9.6, 2, COL.accent);
+      } else {
+        roleLines.forEach((l, i) => drawText(LM, y - i * 13, l, 10, 2, COL.ink));
+      }
+      drawPill(LM + Wd - pillW, y + 0.5, dateStr, { sz: 7.6, fg: COL.navy, bg: COL.pillBg, border: COL.pillLine, padX: 6, padY: 2.6 });
+      y -= roleLines.length * 13 + 4;
+
+      e.roles.forEach((pt) => {
+        drawParagraph(pt, { sz: 8.8, f: 1, rgb: COL.body, lead: 12.6, gap: 1.5, bullet: true, bulletColor: COL.accent, indent: 12 });
+      });
+
+      if (e.skills.length) {
+        y -= 1.5;
+        const lbl = 'TECH STACK: ';
+        const lblW = strWidth(lbl, 7.6, 2);
+        ensureSpace(14);
+        drawText(LM + 12, y, lbl, 7.6, 2, COL.accent);
+        const techLines = wrap(e.skills.join(', '), Wd - 12 - lblW, 8, 3);
+        techLines.forEach((tl, i) => {
+          if (i > 0 && y - 10 < BOT) newPage();
+          drawText(i === 0 ? LM + 12 + lblW : LM + 12, y, tl, 8, 3, COL.muted);
+          y -= 11;
+        });
+        y -= expIdx < D.experience.length - 1 ? 8 : 2;
+      } else if (expIdx < D.experience.length - 1) {
+        y -= 7;
+      }
+      if (expIdx < D.experience.length - 1) {
+        drawLine(LM, y + 4.5, LM + Wd, y + 4.5, COL.hair, 0.45);
+        y -= 5;
+      }
+    });
+  }
+
+  // ===== PROJECTS (Work Experience Project Pods only — no hobby projects) =====
+  const resumeWorkProjects = D.workProjects || [];
+  if (show('projects') && resumeWorkProjects.length) {
+    sectionHeader('Projects', 13);
+    resumeWorkProjects.forEach((wp, wpIdx) => {
+      const overviewItems = Array.isArray(wp.overview)
+        ? wp.overview.filter((item) => item && item.key && item.value)
+        : [];
+      const hasVersionInOverview = overviewItems.some((item) => /version/i.test(item.key));
+
+      const showVersionInTag = Boolean(wp.version && !hasVersionInOverview && wp.version.length <= 22);
+      const statusText = wp.status ? normalize(wp.status.toUpperCase()) : '';
+      const verText = showVersionInTag ? normalize(`v${wp.version.replace(/^v/i, '')}`) : '';
+      const statusPillW = statusText ? strWidth(statusText, 6.9, 2) + 12 : 0;
+      const verPillW = verText ? strWidth(verText, 7.1, 2) + 11 : 0;
+      const rightAreaW = statusPillW + verPillW + (statusPillW && verPillW ? 5 : 0);
+      const leftMaxW = Wd - 24 - (rightAreaW ? rightAreaW + 14 : 0);
+
+      const titleLines = wrap(wp.name, Math.max(150, leftMaxW), 9.9, 2);
+      const roleStr = wp.role ? `${wp.role}${wp.company ? `  \u0003  ${wp.company}` : ''}` : wp.company || '';
+      const roleLines = roleStr ? wrap(roleStr, Math.max(150, leftMaxW), 8.1, 3) : [];
+      const barPadTop = 7.5;
+      const barPadBot = 6.5;
+      const barH = barPadTop + titleLines.length * 12.2 + (roleLines.length ? roleLines.length * 10.6 + 1.5 : 0) + barPadBot;
+
+      ensureSpace(barH + 42);
+
+      // Rounded tinted project header card with crisp deep navy left accent bar
+      const barBottomY = y - barH + 8;
+      drawRoundRect(LM, barBottomY, Wd, barH, 3.5, COL.tint, COL.tintLine, 0.5);
+      drawRoundRect(LM, barBottomY, 3.5, barH, 1.5, COL.navy);
+
+      let ty = y + 8 - barPadTop - 8.4;
+      titleLines.forEach((l) => {
+        drawText(LM + 11, ty, l, 9.9, 2, COL.ink);
+        ty -= 12.2;
+      });
+      if (roleLines.length) {
+        ty -= 1.5;
+        roleLines.forEach((l) => {
+          drawText(LM + 11, ty, l, 8.1, 3, COL.muted);
+          ty -= 10.6;
+        });
+      }
+
+      // Right-aligned crisp rounded status & version pills
+      let px = LM + Wd - 9;
+      const pillBaseY = barBottomY + barH / 2 - 2.4;
+      if (statusText) {
+        const statusIsActive = /running|active/i.test(wp.status || '');
+        px -= statusPillW;
+        drawPill(px, pillBaseY, statusText, {
+          sz: 6.9,
+          fg: statusIsActive ? COL.ok : COL.navy,
+          bg: statusIsActive ? COL.okBg : '1 1 1',
+          border: statusIsActive ? COL.okLine : COL.pillLine,
+          padX: 6,
+          padY: 2.5,
+        });
+        px -= 5;
+      }
+      if (verText) {
+        px -= verPillW;
+        drawPill(px, pillBaseY, verText, {
+          sz: 7.1,
+          fg: COL.accent,
+          bg: '1 1 1',
+          border: COL.pillLine,
+          padX: 5.5,
+          padY: 2.4,
+        });
+      }
+
+      y = barBottomY - 11;
+
+      if (wp.version && !hasVersionInOverview && !showVersionInTag && overviewItems.length) {
+        drawParagraph(`Versions: ${wp.version}`, { sz: 8.2, f: 3, rgb: COL.muted, lead: 11.4, gap: 4, indent: 11 });
+      }
+
+      if (overviewItems.length) {
+        const groups: Array<{ name: string; rows: Array<{ key: string; value: string }> }> = [];
+        const byGroup = new Map<string, Array<{ key: string; value: string }>>();
+        for (const item of overviewItems) {
+          const gName = (item.group || 'Overview').trim().replace(/:+$/, '') || 'Overview';
+          let bucket = byGroup.get(gName);
+          if (!bucket) {
+            bucket = [];
+            byGroup.set(gName, bucket);
+            groups.push({ name: gName, rows: bucket });
+          }
+          bucket.push({ key: item.key.trim().replace(/:+$/, ''), value: item.value.trim() });
+        }
+
+        const keyColW = 138;
+        const valX = LM + 11 + keyColW + 10;
+        const valW = Wd - 11 - keyColW - 16;
+
+        groups.forEach((grp) => {
+          const firstRow = grp.rows[0];
+          const firstRowH = firstRow
+            ? Math.max(
+                wrap(`${firstRow.key}:`, keyColW, 8, 2).length,
+                wrap(firstRow.value, valW, 8.2, 1).length
+              ) * 11
+            : 12;
+          ensureSpace(15 + firstRowH + 6);
+          drawRoundRect(LM + 11, y + 0.5, 4, 4, 1, COL.accent);
+          drawText(LM + 19, y, normalize(grp.name.toUpperCase()), 7.5, 2, COL.navySoft, 0.55);
+          drawLine(LM + 11, y - 3.5, LM + Wd, y - 3.5, COL.hair, 0.45);
+          y -= 11.5;
+
+          grp.rows.forEach((row, rIdx) => {
+            const kLines = wrap(`${row.key}:`, keyColW, 8, 2);
+            const vLines = wrap(row.value, valW, 8.2, 1);
+            const lineCnt = Math.max(kLines.length, vLines.length);
+            const lead = 11.2;
+            const rh = lineCnt * lead + 2.4;
+            ensureSpace(rh + 2);
+            if (rIdx % 2 === 1) {
+              drawRoundRect(LM + 10, y - rh + 8.5, Wd - 10, rh, 1.5, COL.zebra);
+            }
+            const sy = y;
+            kLines.forEach((l, i) => drawText(LM + 13, sy - i * lead, l, 8, 2, COL.muted));
+            vLines.forEach((l, i) => drawText(valX, sy - i * lead, l, 8.2, 1, COL.body));
+            y -= rh;
+          });
+          y -= 4.5;
+        });
+      } else if (wp.version) {
+        drawParagraph(`Versions: ${wp.version}`, { sz: 8.2, f: 1, rgb: COL.muted, lead: 11.4, gap: 3, indent: 11 });
+      }
+
+      if (wp.points.length) {
+        ensureSpace(28);
+        if (overviewItems.length) {
+          drawRoundRect(LM + 11, y + 0.5, 4, 4, 1, COL.accent);
+          drawText(LM + 19, y, 'KEY HIGHLIGHTS', 7.5, 2, COL.navySoft, 0.55);
+          drawLine(LM + 11, y - 3.5, LM + Wd, y - 3.5, COL.hair, 0.45);
+          y -= 12;
+        }
+        wp.points.forEach((pt) => {
+          drawParagraph(pt, {
+            x: LM + 11,
+            maxW: Wd - 11,
+            sz: 8.6,
+            f: 1,
+            rgb: COL.body,
+            lead: 12.2,
+            gap: 1.4,
+            bullet: true,
+            bulletColor: COL.accent,
+            indent: 11,
+          });
+        });
+      }
+
+      y -= wpIdx < resumeWorkProjects.length - 1 ? 11 : 4;
+    });
+  }
+
+  // ===== EDUCATION =====
+  if (show('education') && D.education.length) {
+    sectionHeader('Education', 12);
+    D.education.forEach((e, idx) => {
+      const yearStr = normalize(e.yop || '');
+      const yearPillW = yearStr ? strWidth(yearStr, 7.6, 2) + 12 : 0;
+      const lvlLines = wrap(e.level, Math.max(180, Wd - yearPillW - 14), 9.4, 2);
+      const hasMarks = Boolean(e.marks && e.marks.trim() && e.marks.trim() !== '-');
+      ensureSpace(lvlLines.length * 12.4 + 18);
+      lvlLines.forEach((l, i) => drawText(LM, y - i * 12.2, l, 9.4, 2, COL.ink));
+      if (yearStr) {
+        drawPill(LM + Wd - yearPillW, y + 0.4, yearStr, { sz: 7.6, fg: COL.navy, bg: COL.pillBg, border: COL.pillLine, padX: 6, padY: 2.3 });
+      }
+      y -= lvlLines.length * 12.2 + 1.5;
+
+      const marksStr = hasMarks ? normalize(`Score: ${e.marks}`) : '';
+      const marksW = marksStr ? strWidth(marksStr, 8.1, 2) : 0;
+      const instLines = wrap(e.institute, Math.max(180, Wd - (marksW ? marksW + 12 : 0)), 8.6, 1);
+      instLines.forEach((l, i) => drawText(LM, y - i * 11.6, l, 8.6, 1, COL.muted));
+      if (marksStr) drawText(LM + Wd - marksW, y, marksStr, 8.1, 2, COL.accent);
+      y -= instLines.length * 11.6 + (idx < D.education.length - 1 ? 5 : 2);
+      if (idx < D.education.length - 1) {
+        drawLine(LM, y + 2.5, LM + Wd, y + 2.5, COL.hair, 0.35);
+        y -= 4;
+      }
+    });
+  }
+
+  // ===== CERTIFICATIONS =====
+  if (show('certifications') && D.certs.length) {
+    sectionHeader('Certifications', 12);
+    D.certs.forEach((c, idx) => {
+      const periodStr = normalize(c.to ? `${fmt(c.from)} \u0002 ${fmt(c.to)}` : `Issued ${fmt(c.from)} \u0003 No expiry`);
+      const periodPillW = strWidth(periodStr, 7.5, 2) + 12;
+      const nameLines = wrap(c.name, Math.max(180, Wd - periodPillW - 14), 9.2, 2);
+      ensureSpace(nameLines.length * 12.2 + 18);
+      nameLines.forEach((l, i) => drawText(LM, y - i * 12, l, 9.2, 2, COL.ink));
+      drawPill(LM + Wd - periodPillW, y + 0.4, periodStr, { sz: 7.5, fg: COL.navy, bg: COL.pillBg, border: COL.pillLine, padX: 6, padY: 2.3 });
+      y -= nameLines.length * 12 + 1.5;
+
+      const credHref = safeHref(c.url);
+      const verifyLabel = credHref ? 'Verify Credential ->' : '';
+      const verifyW = verifyLabel ? strWidth(verifyLabel, 7.8, 2) : 0;
+      const issuerLines = wrap(c.issuer, Math.max(180, Wd - (verifyW ? verifyW + 12 : 0)), 8.5, 1);
+      issuerLines.forEach((l, i) => drawText(LM, y - i * 11.4, l, 8.5, 1, COL.muted));
+      if (credHref && verifyLabel) {
+        drawText(LM + Wd - verifyW, y, verifyLabel, 7.8, 2, COL.accent);
+        addLink(LM + Wd - verifyW, y, verifyW, 7.8, credHref);
+      }
+      y -= issuerLines.length * 11.4 + (idx < D.certs.length - 1 ? 5 : 2);
+      if (idx < D.certs.length - 1) {
+        drawLine(LM, y + 2.5, LM + Wd, y + 2.5, COL.hair, 0.35);
+        y -= 4;
+      }
+    });
+  }
+
+  // ===== ACHIEVEMENTS =====
+  if (show('achievements') && D.achievements.length) {
+    sectionHeader('Achievements', 12);
+    D.achievements.forEach((a, idx) => {
+      const compStr = a.completions && a.completions.trim() ? normalize(a.completions.trim()) : '';
+      const proofHref = safeHref(a.url);
+      const proofLabel = proofHref ? 'View Proof ->' : '';
+      const compPillW = compStr ? strWidth(compStr, 7.1, 2) + 10 : 0;
+      const proofW = proofLabel ? strWidth(proofLabel, 7.8, 2) : 0;
+      const rightW = compPillW + proofW + (compPillW && proofW ? 7 : 0);
+      const titleMaxW = Wd - 12 - (rightW ? rightW + 12 : 0);
+      const tLines = wrap(a.title, Math.max(160, titleMaxW), 9, 2);
+      ensureSpace(tLines.length * 12 + 16);
+      drawText(LM, y, '\u0001', 9.5, 2, COL.accent);
+      tLines.forEach((l, i) => drawText(LM + 12, y - i * 12, l, 9, 2, COL.ink));
+      let ax = LM + Wd;
+      if (proofHref && proofLabel) {
+        ax -= proofW;
+        drawText(ax, y, proofLabel, 7.8, 2, COL.accent);
+        addLink(ax, y, proofW, 7.8, proofHref);
+        ax -= 7;
+      }
+      if (compStr) {
+        ax -= compPillW;
+        drawPill(ax, y + 0.4, compStr, { sz: 7.1, fg: COL.ok, bg: COL.okBg, border: COL.okLine, padX: 5, padY: 2 });
+      }
+      y -= tLines.length * 12 + 1;
+      if (a.desc) {
+        drawParagraph(a.desc, { sz: 8.6, f: 1, rgb: COL.body, lead: 12.1, gap: idx < D.achievements.length - 1 ? 5 : 2, indent: 12 });
+      }
+    });
+  }
+
+  // ===== RUNNING FOOTER ON EVERY PAGE =====
+  const totalPages = pages.length;
+  const footerLeft = normalize(D.resumeConfig?.ats_footer || `${candName}${candTitle ? ` \u0003 ${candTitle}` : ''}`);
+  pages.forEach((pg, pIdx) => {
+    pg.ops.push(`q ${COL.rule} RG 0.45 w ${r2(LM)} 36.00 m ${r2(LM + Wd)} 36.00 l S Q`);
+    if (footerLeft) {
+      const fText = wrap(footerLeft, Wd - 84, 7.4, 1)[0] || '';
+      pg.ops.push(`q ${COL.subtle} rg BT /F1 7.4 Tf ${r2(LM)} 24.50 Td (${escPdf(fText)}) Tj ET Q`);
+    }
+    const pageLbl = `Page ${pIdx + 1} of ${totalPages}`;
+    const pw = strWidth(pageLbl, 7.4, 2);
+    pg.ops.push(`q ${COL.subtle} rg BT /F2 7.4 Tf ${r2(LM + Wd - pw)} 24.50 Td (${escPdf(pageLbl)}) Tj ET Q`);
+  });
+
+  // ===== ASSEMBLE PDF 1.4 OBJECTS =====
   const o: string[] = [];
-  const add = (s: string) => o.push(s);
-  add('<</Type/Catalog/Pages 2 0 R>>');
-  add('');
-  add('<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>');
-  add('<</Type/Font/Subtype/Type1/BaseFont/Helvetica-Bold/Encoding/WinAnsiEncoding>>');
+  const add = (s: string) => {
+    o.push(s);
+    return o.length;
+  };
+  add(''); // 1: Catalog (filled below)
+  add(''); // 2: Pages (filled below)
+  const f1 = add('<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>');
+  const f2 = add('<</Type/Font/Subtype/Type1/BaseFont/Helvetica-Bold/Encoding/WinAnsiEncoding>>');
+  const f3 = add('<</Type/Font/Subtype/Type1/BaseFont/Helvetica-Oblique/Encoding/WinAnsiEncoding>>');
+  const f4 = add('<</Type/Font/Subtype/Type1/BaseFont/Helvetica-BoldOblique/Encoding/WinAnsiEncoding>>');
+  const infoId = add(
+    `<</Title(${escPdf(normalize(`${candName} - Resume`))})/Author(${escPdf(candName)})/Subject(${escPdf(
+      candTitle || 'Curriculum Vitae'
+    )})/Creator(Portfolio ATS Resume Generator)>>`
+  );
+
   const kids: string[] = [];
   pages.forEach((pg) => {
-    const c = pg.join('\n');
-    add(`<</Length ${c.length}>>\nstream\n${c}\nendstream`);
-    add(
-      `<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Resources<</Font<</F1 3 0 R/F2 4 0 R>>>>/Contents ${o.length} 0 R>>`
+    const annotIds: number[] = [];
+    pg.links.forEach((lnk) => {
+      const id = add(
+        `<</Type/Annot/Subtype/Link/Rect[${lnk.rect.join(' ')}]/Border[0 0 0]/A<</S/URI/URI(${escUri(lnk.uri)})>>>>`
+      );
+      annotIds.push(id);
+    });
+    const stream = pg.ops.join('\n');
+    const contentId = add(`<</Length ${stream.length}>>\nstream\n${stream}\nendstream`);
+    const annotsEntry = annotIds.length ? `/Annots[${annotIds.map((id) => `${id} 0 R`).join(' ')}]` : '';
+    const pageId = add(
+      `<</Type/Page/Parent 2 0 R/MediaBox[0 0 ${PW} ${PH}]/Resources<</Font<</F1 ${f1} 0 R/F2 ${f2} 0 R/F3 ${f3} 0 R/F4 ${f4} 0 R>>>>${annotsEntry}/Contents ${contentId} 0 R>>`
     );
-    kids.push(`${o.length} 0 R`);
+    kids.push(`${pageId} 0 R`);
   });
+
+  o[0] = '<</Type/Catalog/Pages 2 0 R>>';
   o[1] = `<</Type/Pages/Kids[${kids.join(' ')}]/Count ${kids.length}>>`;
+
   let out = '%PDF-1.4\n';
   const off: number[] = [];
   o.forEach((b, i) => {
@@ -1410,7 +2098,7 @@ function buildPDF(D: PortfolioPayload) {
   out +=
     `xref\n0 ${o.length + 1}\n0000000000 65535 f \n` +
     off.map((n) => String(n).padStart(10, '0') + ' 00000 n \n').join('') +
-    `trailer\n<</Size ${o.length + 1}/Root 1 0 R>>\nstartxref\n${xr}\n%%EOF`;
+    `trailer\n<</Size ${o.length + 1}/Root 1 0 R/Info ${infoId} 0 R>>\nstartxref\n${xr}\n%%EOF`;
   return new Blob([out], { type: 'application/pdf' });
 }
 
