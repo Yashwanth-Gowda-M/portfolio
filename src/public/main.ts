@@ -285,19 +285,19 @@ function renderPortfolio(D: PortfolioPayload) {
       `</div>` +
       `<div class="wc mon-body"><div class="mon-grid">` +
       `<div class="mon-col">` +
-      `<div class="mon-badge" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path class="mon-hand" d="M12 7v5l3.5 2"/></svg></div>` +
+      `<div class="mon-badge" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path class="mon-hand" d="M12 7v5l3.2 2.4"/></svg></div>` +
       `<div class="mon-val"><span class="mon-num" id="mYears" data-to="${totalYrs}" data-dec="1">0.0</span><span class="mon-suf">yrs</span></div>` +
       `<div class="mon-lbl">Experience</div>` +
       `<div class="mon-bar"><span style="--p:${expRatio.toFixed(3)}"></span></div>` +
       `</div>` +
       `<div class="mon-col">` +
-      `<div class="mon-badge" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l4 2.2v4.4L12 11.8 8 9.6V5.2L12 3z"/><path d="M8 5.2L12 7.4l4-2.2M12 7.4v4.4"/><path d="M7.5 11l4 2.2v4.4l-4 2.2-4-2.2v-4.4L7.5 11z"/><path d="M3.5 13.2l4 2.2 4-2.2M7.5 15.4v4.4"/><path d="M16.5 11l4 2.2v4.4l-4 2.2-4-2.2v-4.4L16.5 11z"/><path d="M12.5 13.2l4 2.2 4-2.2M16.5 15.4v4.4"/></svg></div>` +
+      `<div class="mon-badge" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.8 13L8.4 10.9V6.7L12 4.6l3.6 2.1v4.2L19.2 13v4.2l-3.6 2.1L12 17.2l-3.6 2.1-3.6-2.1Z"/><path d="M8.4 6.7L12 8.8l3.6-2.1M12 8.8V13"/><path d="M8.4 10.9L12 13l3.6-2.1"/><path d="M4.8 13l3.6 2.1L12 13l3.6 2.1L19.2 13"/><path d="M12 13v4.2M8.4 15.1v4.2M15.6 15.1v4.2"/></svg></div>` +
       `<div class="mon-val"><span class="mon-num" id="mProj" data-to="${projectsCount}" data-dec="0">0</span><span class="mon-suf">+</span></div>` +
       `<div class="mon-lbl">Projects delivered</div>` +
       `<div class="mon-bar"><span style="--p:${projRatio.toFixed(3)}"></span></div>` +
       `</div>` +
       `<div class="mon-col">` +
-      `<div class="mon-badge" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 1.5 2.3-.2.9 2.1 2.1.9-.2 2.3L20.4 12l-1.5 1.8.2 2.3-2.1.9-.9 2.1-2.3-.2L12 20.4l-1.8-1.5-2.3.2-.9-2.1-2.1-.9.2-2.3L3.6 12l1.5-1.8-.2-2.3 2.1-.9.9-2.1 2.3.2L12 3z" transform="translate(0 -1.5) scale(.92)" style="transform-origin:12px 12px"/><path d="M12 7.3l.9 1.8 2 .3-1.45 1.4.35 2-1.8-.95-1.8.95.35-2L9.1 9.4l2-.3L12 7.3z"/><path d="M8.5 15.6L7 21.5l5-2.2 5 2.2-1.5-5.9"/></svg></div>` +
+      `<div class="mon-badge" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.2c1.2 0 1.7 1 2.8 1.3 1.1.3 2.1-.3 2.9.5s.2 1.8.5 2.9c.3 1.1 1.3 1.6 1.3 2.8s-1 1.7-1.3 2.8c-.3 1.1.3 2.1-.5 2.9s-1.8.2-2.9.5c-1.1.3-1.6 1.3-2.8 1.3s-1.7-1-2.8-1.3c-1.1-.3-2.1.3-2.9-.5s-.2-1.8-.5-2.9c-.3-1.1-1.3-1.6-1.3-2.8s1-1.7 1.3-2.8c.3-1.1-.3-2.1.5-2.9s1.8-.2 2.9-.5c1.1-.3 1.6-1.3 2.8-1.3Z"/><path d="M12 6.3l.9 2.2 2.3.1-1.8 1.6.6 2.3-2-1.3-2 1.3.6-2.3-1.8-1.6 2.3-.1Z" fill="currentColor" stroke="currentColor" stroke-width=".5"/><path d="M8.5 15.8L6.7 21l2.6-1.1 1.4 1.9L12 17.2"/><path d="M15.5 15.8L17.3 21l-2.6-1.1-1.4 1.9L12 17.2"/></svg></div>` +
       `<div class="mon-val"><span class="mon-num" id="mCerts" data-to="${okc}" data-dec="0">0</span><span class="mon-suf">/${totalCerts}</span></div>` +
       `<div class="mon-lbl">Valid certs</div>` +
       `<div class="mon-bar"><span style="--p:${certRatio.toFixed(3)}"></span></div>` +
